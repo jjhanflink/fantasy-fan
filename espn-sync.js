@@ -1,12 +1,7 @@
 window.espnTakenMap = window.espnTakenMap || {};
 window.espnRecentMoves = window.espnRecentMoves || [];
 
-function getRelayBase() {
-  const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
-  return isLocal ? '' : 'http://127.0.0.1:11435';
-}
-
-async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -21,41 +16,50 @@ function injectLeagueSettingsCard() {
   const rulesSection = document.getElementById('league') || document.getElementById('rules') || document.querySelectorAll('section.tab-panel, .tab-content')[2];
   if (!rulesSection) return;
 
+  const savedLid = localStorage.getItem('ff_espn_league_id') || '2103759408';
+  const savedSwid = localStorage.getItem('ff_espn_swid') || '';
+  const savedS2 = localStorage.getItem('ff_espn_s2') || '';
+
   const card = document.createElement('div');
   card.id = 'espnPrivateSettingsCard';
   card.className = 'card';
   card.style.marginBottom = '16px';
   card.innerHTML = `
     <h2 style="margin-bottom:8px;">Private ESPN League Connection</h2>
-    <p class="muted-note" style="margin-bottom:12px;">Enter your ESPN League ID and <code>espn_s2</code> cookie here. Saved locally on your PC—never uploaded to GitHub.</p>
-    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-      <input id="settingsLeagueId" type="text" placeholder="ESPN League ID (e.g. 2103759408)" value="2103759408" style="flex:1 1 180px; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
-      <input id="settingsEspnS2" type="password" placeholder="Paste espn_s2 cookie to update..." style="flex:2 1 280px; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
-      <button id="settingsSaveEspnBtn" class="btn-secondary" style="padding:8px 14px;">Save &amp; Sync</button>
+    <p class="muted-note" style="margin-bottom:12px;">Enter your ESPN League ID, SWID, and <code>espn_s2</code> cookie below. Stored locally in your browser—never uploaded to GitHub.</p>
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; align-items:end;">
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">1. ESPN League ID</label>
+        <input id="settingsLeagueId" type="text" placeholder="e.g. 2103759408" value="${savedLid}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
+      </div>
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">2. SWID Cookie</label>
+        <input id="settingsEspnSwid" type="text" placeholder="{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" value="${savedSwid}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
+      </div>
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">3. ESPN S2 (espn_s2)</label>
+        <input id="settingsEspnS2" type="password" placeholder="Paste espn_s2 cookie..." value="${savedS2}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
+      </div>
     </div>
-    <div id="settingsEspnStatus" class="muted-note" style="margin-top:8px;">Checking connection...</div>
+    <div style="margin-top:10px; display:flex; align-items:center; gap:12px;">
+      <button id="settingsSaveEspnBtn" class="btn-secondary" style="padding:8px 16px;">Save &amp; Sync</button>
+      <div id="settingsEspnStatus" class="muted-note">Ready to sync...</div>
+    </div>
   `;
   rulesSection.prepend(card);
 
   document.getElementById('settingsSaveEspnBtn')?.addEventListener('click', async () => {
-    const lid = document.getElementById('settingsLeagueId')?.value?.trim();
-    const s2 = document.getElementById('settingsEspnS2')?.value?.trim();
+    const lid = document.getElementById('settingsLeagueId')?.value?.trim() || '2103759408';
+    const swid = document.getElementById('settingsEspnSwid')?.value?.trim() || '';
+    const s2 = document.getElementById('settingsEspnS2')?.value?.trim() || '';
     const statusEl = document.getElementById('settingsEspnStatus');
-    if (statusEl) statusEl.textContent = 'Saving and syncing...';
-    try {
-      const payload = {};
-      if (lid) payload.league_id = lid;
-      if (s2) payload.espn_s2 = s2;
-      await fetchWithTimeout(`${getRelayBase()}/espn-config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }, 6000);
-      if (s2) document.getElementById('settingsEspnS2').value = '';
-      await runEspnRelaySync(true);
-    } catch (e) {
-      if (statusEl) statusEl.textContent = `Could not save: ${e.message}. Make sure you are on http://127.0.0.1:11435.`;
-    }
+
+    localStorage.setItem('ff_espn_league_id', lid);
+    if (swid) localStorage.setItem('ff_espn_swid', swid);
+    if (s2) localStorage.setItem('ff_espn_s2', s2);
+
+    if (statusEl) statusEl.textContent = 'Syncing with ESPN...';
+    await runEspnRelaySync(true);
   });
 }
 
@@ -71,20 +75,32 @@ async function runEspnRelaySync(forceRefresh = false) {
   const activityTitle = document.getElementById('waiverActivityTitle');
   const movesList = document.getElementById('waiverMovesList');
 
+  const lid = (document.getElementById('settingsLeagueId')?.value || localStorage.getItem('ff_espn_league_id') || '2103759408').trim();
+  const swid = (document.getElementById('settingsEspnSwid')?.value || localStorage.getItem('ff_espn_swid') || '').trim();
+  const s2 = (document.getElementById('settingsEspnS2')?.value || localStorage.getItem('ff_espn_s2') || '').trim();
+
+  if (!swid || !s2) {
+    if (statusEl) statusEl.textContent = 'Paste your SWID and espn_s2 above and click Save & Sync.';
+    return false;
+  }
+
   try {
-    const fetchOpts = { cache: 'no-store' };
-    if (location.protocol === 'https:') {
-      fetchOpts.targetAddressSpace = 'loopback';
-    }
-    const url = `${getRelayBase()}/espn-state${forceRefresh ? '?force=1' : ''}`;
-    const res = await fetchWithTimeout(url, fetchOpts, 12000);
+    const url = `/api/espn?leagueId=${encodeURIComponent(lid)}&season=2026${forceRefresh ? '&t=' + Date.now() : ''}`;
+    const res = await fetchWithTimeout(url, {
+      cache: 'no-store',
+      headers: {
+        'X-ESPN-SWID': swid,
+        'X-ESPN-S2': s2
+      }
+    }, 15000);
+
     const data = await res.json();
 
     if (!res.ok || !data.ok) {
       if (statusEl) {
         statusEl.textContent = data.error_code === 'COOKIE_EXPIRED'
-          ? '⚠️ ESPN cookie expired. Paste a fresh espn_s2 above and click Save & Sync.'
-          : `⚠️ Relay error: ${data.error || 'Unknown error'}`;
+          ? '⚠️ ESPN cookie expired. Paste fresh SWID / espn_s2 above and click Save & Sync.'
+          : `⚠️ Sync error: ${data.error || 'Unknown error'}`;
       }
       return false;
     }
@@ -107,15 +123,16 @@ async function runEspnRelaySync(forceRefresh = false) {
         activityTitle.textContent = `${data.league_name || 'League'} · Recent Waiver & Trade Report (${window.espnRecentMoves.length})`;
       }
       movesList.innerHTML = window.espnRecentMoves.length
-        ? window.espnRecentMoves.map((m) => `<div style="padding:3px 0; border-bottom:1px solid rgba(148,163,184,0.12);">• ${m.replace(/</g, '&lt;')}</div>`).join('')
+        ? window.espnRecentMoves.map((m) => `<div style="padding:4px 0; border-bottom:1px solid rgba(148,163,184,0.12);">• ${m.replace(/</g, '&lt;')}</div>`).join('')
         : 'No recent waiver transactions posted yet.';
     }
 
+    document.querySelectorAll('#trendingList .chip').forEach(c => delete c.dataset.espnTagged);
     decorateChipsWithOwnership();
     return true;
   } catch (err) {
     if (statusEl) {
-      statusEl.innerHTML = `Offline on this URL (${err.message}). Open <a href="http://127.0.0.1:11435" style="color:#38bdf8; text-decoration:underline;">http://127.0.0.1:11435</a> for live private ESPN sync.`;
+      statusEl.textContent = `⚠️ Connection error: ${err.message}`;
     }
     const saved = localStorage.getItem('ff_espn_taken');
     if (saved) {
