@@ -3,6 +3,9 @@ window.espnRecentMoves = window.espnRecentMoves || [];
 window.espnTeams = window.espnTeams || [];
 window.espnFreeAgents = window.espnFreeAgents || [];
 
+let trendObserver = null;
+let isUpdatingChips = false;
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -128,10 +131,13 @@ async function runEspnRelaySync(forceRefresh = false) {
         : 'No recent waiver transactions posted yet.';
     }
 
-    document.querySelectorAll('#trendingList .chip').forEach(c => {
-      if (c.classList.contains('espn-fa-backfill')) c.remove();
-      else delete c.dataset.espnTagged;
+    withObserverPaused(() => {
+      document.querySelectorAll('#trendingList .chip').forEach(c => {
+        if (c.classList.contains('espn-fa-backfill')) c.remove();
+        else delete c.dataset.espnTagged;
+      });
     });
+
     decorateChipsWithOwnership();
     renderLeagueTeams();
     return true;
@@ -139,6 +145,21 @@ async function runEspnRelaySync(forceRefresh = false) {
     if (statusEl) statusEl.textContent = `⚠️ Connection error: ${err.message}`;
     restoreFromCache();
     return false;
+  }
+}
+
+function withObserverPaused(fn) {
+  if (isUpdatingChips) return;
+  isUpdatingChips = true;
+  const trendEl = document.getElementById('trendingList');
+  if (trendObserver) trendObserver.disconnect();
+  try {
+    fn();
+  } finally {
+    if (trendObserver && trendEl) {
+      trendObserver.observe(trendEl, { childList: true });
+    }
+    isUpdatingChips = false;
   }
 }
 
@@ -159,31 +180,33 @@ function decorateChipsWithOwnership() {
   const taken = window.espnTakenMap || {};
   if (Object.keys(taken).length === 0) return;
 
-  document.querySelectorAll('#trendingList .chip:not(.espn-fa-backfill)').forEach((chip) => {
-    if (chip.dataset.espnTagged === '1') return;
-    const raw = chip.textContent || '';
-    const match = raw.match(/^([A-Z]+)\s+(.+?)\s+\([A-Z]{2,3}\)/);
-    if (!match) return;
-    const pos = match[1].trim();
-    const playerName = match[2].trim().toLowerCase();
+  withObserverPaused(() => {
+    document.querySelectorAll('#trendingList .chip:not(.espn-fa-backfill)').forEach((chip) => {
+      if (chip.dataset.espnTagged === '1') return;
+      const raw = chip.textContent || '';
+      const match = raw.match(/^([A-Z]+)\s+(.+?)\s+\([A-Z]{2,3}\)/);
+      if (!match) return;
+      const pos = match[1].trim();
+      const playerName = match[2].trim().toLowerCase();
 
-    let owner = taken[playerName];
-    if (!owner && pos === 'DEF') {
-      const parts = playerName.split(/\s+/);
-      const nickname = parts[parts.length - 1];
-      owner = taken[nickname] || taken[`${nickname} d/st`];
-    }
+      let owner = taken[playerName];
+      if (!owner && pos === 'DEF') {
+        const parts = playerName.split(/\s+/);
+        const nickname = parts[parts.length - 1];
+        owner = taken[nickname] || taken[`${nickname} d/st`];
+      }
 
-    chip.dataset.espnTagged = '1';
-    chip.dataset.espnPlayer = playerName;
-    if (owner) {
-      chip.dataset.espnTaken = '1';
-      chip.appendChild(document.createTextNode(` · TAKEN (${owner})`));
-      chip.style.opacity = '0.58';
-    } else {
-      chip.dataset.espnTaken = '0';
-      chip.appendChild(document.createTextNode(' · FREE AGENT'));
-    }
+      chip.dataset.espnTagged = '1';
+      chip.dataset.espnPlayer = playerName;
+      if (owner) {
+        chip.dataset.espnTaken = '1';
+        chip.appendChild(document.createTextNode(` · TAKEN (${owner})`));
+        chip.style.opacity = '0.58';
+      } else {
+        chip.dataset.espnTaken = '0';
+        chip.appendChild(document.createTextNode(' · FREE AGENT'));
+      }
+    });
   });
 
   applyHideTakenAndBackfill();
@@ -195,53 +218,53 @@ function applyHideTakenAndBackfill() {
 
   const hideTaken = document.getElementById('hideTakenToggle')?.checked || false;
 
-  // Remove previous backfill chips first
-  trendEl.querySelectorAll('.espn-fa-backfill').forEach(el => el.remove());
+  withObserverPaused(() => {
+    trendEl.querySelectorAll('.espn-fa-backfill').forEach(el => el.remove());
 
-  const existingVisibleNames = new Set();
-  let visibleCount = 0;
+    const existingVisibleNames = new Set();
+    let visibleCount = 0;
 
-  trendEl.querySelectorAll('.chip').forEach((chip) => {
-    const isTaken = chip.dataset.espnTaken === '1';
-    if (hideTaken && isTaken) {
-      chip.style.display = 'none';
-    } else {
-      chip.style.display = '';
-      visibleCount++;
-      if (chip.dataset.espnPlayer) existingVisibleNames.add(chip.dataset.espnPlayer);
+    trendEl.querySelectorAll('.chip').forEach((chip) => {
+      const isTaken = chip.dataset.espnTaken === '1';
+      if (hideTaken && isTaken) {
+        chip.style.display = 'none';
+      } else {
+        chip.style.display = '';
+        visibleCount++;
+        if (chip.dataset.espnPlayer) existingVisibleNames.add(chip.dataset.espnPlayer);
+      }
+    });
+
+    if (hideTaken && Array.isArray(window.espnFreeAgents) && window.espnFreeAgents.length > 0) {
+      const targetTotal = 20;
+      const needed = Math.max(0, targetTotal - visibleCount);
+      let added = 0;
+
+      for (const fa of window.espnFreeAgents) {
+        if (added >= needed) break;
+        const lower = fa.name.toLowerCase();
+        if (existingVisibleNames.has(lower)) continue;
+        if (window.espnTakenMap[lower]) continue;
+
+        const chip = document.createElement('span');
+        chip.className = 'chip espn-fa-backfill';
+        chip.style.cursor = 'pointer';
+        chip.style.borderColor = '#22c55e';
+        const changeTag = fa.pctChange > 0 ? ` (+${fa.pctChange}%)` : '';
+        chip.textContent = `${fa.pos} ${fa.name} (${fa.nflTeam}) · ${fa.pctOwned}% rostered${changeTag} · FREE AGENT`;
+        chip.addEventListener('click', () => {
+          const rosterInput = document.getElementById('rosterInput');
+          if (rosterInput) {
+            rosterInput.value = fa.name;
+            rosterInput.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
+        trendEl.appendChild(chip);
+        existingVisibleNames.add(lower);
+        added++;
+      }
     }
   });
-
-  // Backfill with available ESPN Free Agents when Hide Taken is active
-  if (hideTaken && Array.isArray(window.espnFreeAgents) && window.espnFreeAgents.length > 0) {
-    const targetTotal = 20;
-    const needed = Math.max(0, targetTotal - visibleCount);
-    let added = 0;
-
-    for (const fa of window.espnFreeAgents) {
-      if (added >= needed) break;
-      const lower = fa.name.toLowerCase();
-      if (existingVisibleNames.has(lower)) continue;
-      if (window.espnTakenMap[lower]) continue;
-
-      const chip = document.createElement('span');
-      chip.className = 'chip espn-fa-backfill';
-      chip.style.cursor = 'pointer';
-      chip.style.borderColor = '#22c55e';
-      const changeTag = fa.pctChange > 0 ? ` (+${fa.pctChange}%)` : '';
-      chip.textContent = `${fa.pos} ${fa.name} (${fa.nflTeam}) · ${fa.pctOwned}% rostered${changeTag} · FREE AGENT`;
-      chip.addEventListener('click', () => {
-        const rosterInput = document.getElementById('rosterInput');
-        if (rosterInput) {
-          rosterInput.value = fa.name;
-          rosterInput.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      });
-      trendEl.appendChild(chip);
-      existingVisibleNames.add(lower);
-      added++;
-    }
-  }
 }
 
 function renderLeagueTeams() {
@@ -293,8 +316,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const trendEl = document.getElementById('trendingList');
   if (trendEl) {
-    const obs = new MutationObserver(() => decorateChipsWithOwnership());
-    obs.observe(trendEl, { childList: true });
+    trendObserver = new MutationObserver(() => {
+      if (!isUpdatingChips) decorateChipsWithOwnership();
+    });
+    trendObserver.observe(trendEl, { childList: true });
   }
 
   document.getElementById('refreshBtn')?.addEventListener('click', () => {
