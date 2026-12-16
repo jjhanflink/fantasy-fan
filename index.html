@@ -170,13 +170,28 @@
       <div class="card">
         <h2 id="syncCardTitle">Connect ESPN League</h2>
         <p class="muted-note" style="margin-bottom: 12px;" id="syncCardHint">
-          Paste your numeric League ID below to auto-import league size, roster slots, and custom scoring.
+          Enter your ESPN League ID, SWID, and <code>espn_s2</code> cookie below to sync taken players, waiver activity, and league rules. Saved locally in your browser.
         </p>
-        <div class="btn-row" style="margin-top: 0;">
-          <input id="leagueIdInput" type="text" placeholder="Enter ESPN League ID (e.g. 1234567)..." />
-          <button id="fetchLeagueBtn" class="btn-primary" style="flex: 0 0 auto;">Import League Rules</button>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:10px;">
+          <div>
+            <label for="leagueIdInput" style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">1. ESPN League ID</label>
+            <input id="leagueIdInput" type="text" placeholder="e.g. 2103759408" value="2103759408" />
+          </div>
+          <div>
+            <label for="settingsEspnSwid" style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">2. SWID Cookie</label>
+            <input id="settingsEspnSwid" type="text" placeholder="{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" />
+          </div>
+          <div>
+            <label for="settingsEspnS2" style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">3. ESPN S2 (espn_s2)</label>
+            <input id="settingsEspnS2" type="password" placeholder="Paste espn_s2 cookie value..." />
+          </div>
         </div>
-        <small id="leagueSyncStatus" class="muted-note" style="margin-top: 8px;"></small>
+        <div class="btn-row" style="margin-top: 0;">
+          <button id="settingsSaveEspnBtn" class="btn-primary" type="button" style="flex: 0 0 auto;">Save &amp; Sync Private League</button>
+          <button id="fetchLeagueBtn" class="btn-secondary" type="button" style="flex: 0 0 auto;">Import Public Rules Only</button>
+        </div>
+        <small id="settingsEspnStatus" class="muted-note" style="display:block; margin-top: 8px;">Ready to sync...</small>
+        <small id="leagueSyncStatus" class="muted-note" style="display:block; margin-top: 4px;"></small>
       </div>
 
       <div class="card">
@@ -193,6 +208,6 @@
   </main>
 
   <script src="app.js"></script>
-  <script src="espn-sync.js?v=2"></script>
+  <script src="espn-sync.js?v=3"></script>
 </body>
 </html>

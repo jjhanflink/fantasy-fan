@@ -11,54 +11,32 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
   }
 }
 
-function injectLeagueSettingsCard() {
-  if (document.getElementById('espnPrivateSettingsCard')) return;
-  const rulesSection = document.getElementById('league') || document.getElementById('rules') || document.querySelectorAll('section.tab-panel, .tab-content')[2];
-  if (!rulesSection) return;
+function initPrivateEspnInputs() {
+  const lidEl = document.getElementById('leagueIdInput');
+  const swidEl = document.getElementById('settingsEspnSwid');
+  const s2El = document.getElementById('settingsEspnS2');
 
-  const savedLid = localStorage.getItem('ff_espn_league_id') || '2103759408';
-  const savedSwid = localStorage.getItem('ff_espn_swid') || '';
-  const savedS2 = localStorage.getItem('ff_espn_s2') || '';
-
-  const card = document.createElement('div');
-  card.id = 'espnPrivateSettingsCard';
-  card.className = 'card';
-  card.style.marginBottom = '16px';
-  card.innerHTML = `
-    <h2 style="margin-bottom:8px;">Private ESPN League Connection</h2>
-    <p class="muted-note" style="margin-bottom:12px;">Enter your ESPN League ID, SWID, and <code>espn_s2</code> cookie below. Stored locally in your browser—never uploaded to GitHub.</p>
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; align-items:end;">
-      <div>
-        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">1. ESPN League ID</label>
-        <input id="settingsLeagueId" type="text" placeholder="e.g. 2103759408" value="${savedLid}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
-      </div>
-      <div>
-        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">2. SWID Cookie</label>
-        <input id="settingsEspnSwid" type="text" placeholder="{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}" value="${savedSwid}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
-      </div>
-      <div>
-        <label style="display:block; font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">3. ESPN S2 (espn_s2)</label>
-        <input id="settingsEspnS2" type="password" placeholder="Paste espn_s2 cookie..." value="${savedS2}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;" />
-      </div>
-    </div>
-    <div style="margin-top:10px; display:flex; align-items:center; gap:12px;">
-      <button id="settingsSaveEspnBtn" class="btn-secondary" style="padding:8px 16px;">Save &amp; Sync</button>
-      <div id="settingsEspnStatus" class="muted-note">Ready to sync...</div>
-    </div>
-  `;
-  rulesSection.prepend(card);
+  if (lidEl && localStorage.getItem('ff_espn_league_id')) {
+    lidEl.value = localStorage.getItem('ff_espn_league_id');
+  }
+  if (swidEl && localStorage.getItem('ff_espn_swid')) {
+    swidEl.value = localStorage.getItem('ff_espn_swid');
+  }
+  if (s2El && localStorage.getItem('ff_espn_s2')) {
+    s2El.value = localStorage.getItem('ff_espn_s2');
+  }
 
   document.getElementById('settingsSaveEspnBtn')?.addEventListener('click', async () => {
-    const lid = document.getElementById('settingsLeagueId')?.value?.trim() || '2103759408';
-    const swid = document.getElementById('settingsEspnSwid')?.value?.trim() || '';
-    const s2 = document.getElementById('settingsEspnS2')?.value?.trim() || '';
+    const lid = lidEl?.value?.trim() || '2103759408';
+    const swid = swidEl?.value?.trim() || '';
+    const s2 = s2El?.value?.trim() || '';
     const statusEl = document.getElementById('settingsEspnStatus');
 
     localStorage.setItem('ff_espn_league_id', lid);
     if (swid) localStorage.setItem('ff_espn_swid', swid);
     if (s2) localStorage.setItem('ff_espn_s2', s2);
 
-    if (statusEl) statusEl.textContent = 'Syncing with ESPN...';
+    if (statusEl) statusEl.textContent = 'Syncing private league with ESPN...';
     await runEspnRelaySync(true);
   });
 }
@@ -75,12 +53,12 @@ async function runEspnRelaySync(forceRefresh = false) {
   const activityTitle = document.getElementById('waiverActivityTitle');
   const movesList = document.getElementById('waiverMovesList');
 
-  const lid = (document.getElementById('settingsLeagueId')?.value || localStorage.getItem('ff_espn_league_id') || '2103759408').trim();
+  const lid = (document.getElementById('leagueIdInput')?.value || localStorage.getItem('ff_espn_league_id') || '2103759408').trim();
   const swid = (document.getElementById('settingsEspnSwid')?.value || localStorage.getItem('ff_espn_swid') || '').trim();
   const s2 = (document.getElementById('settingsEspnS2')?.value || localStorage.getItem('ff_espn_s2') || '').trim();
 
   if (!swid || !s2) {
-    if (statusEl) statusEl.textContent = 'Paste your SWID and espn_s2 above and click Save & Sync.';
+    if (statusEl) statusEl.textContent = 'Paste your SWID and espn_s2 above and click Save & Sync Private League.';
     return false;
   }
 
@@ -165,7 +143,7 @@ function decorateChipsWithOwnership() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  injectLeagueSettingsCard();
+  initPrivateEspnInputs();
 
   const trendEl = document.getElementById('trendingList');
   if (trendEl) {
