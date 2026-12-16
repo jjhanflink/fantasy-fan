@@ -34,6 +34,7 @@
   <nav class="tabs">
     <button class="tab active" data-tab="wire">32-Team Wire</button>
     <button class="tab" data-tab="film">Draft Film Room</button>
+    <button class="tab" data-tab="teams">League Teams</button>
     <button class="tab" data-tab="rules">League &amp; Rules</button>
   </nav>
 
@@ -71,7 +72,13 @@
       <div class="card">
         <div class="row-between">
           <h2 id="trendingTitle">Hot Waiver Pickups (Click any player for live stats)</h2>
-          <small id="dbStatus" class="muted-note">Live NFL DB ready</small>
+          <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+            <label class="toggle-label" style="font-size:0.82rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
+              <input id="hideTakenToggle" type="checkbox" />
+              Hide taken players &amp; backfill free agents
+            </label>
+            <small id="dbStatus" class="muted-note">Live NFL DB ready</small>
+          </div>
         </div>
         <div id="trendingList" class="chip-grid">Loading...</div>
       </div>
@@ -160,6 +167,19 @@
       </div>
     </section>
 
+        <!-- TAB 3: LEAGUE TEAMS & BENCHES -->
+    <section id="tab-teams" class="panel">
+      <div class="card">
+        <div class="row-between" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+          <h2 id="leagueTeamsTitle" style="margin-bottom: 0;">League Rosters &amp; Benches</h2>
+          <input id="teamSearchInput" type="text" placeholder="Filter by team or player name..." style="max-width: 280px; padding: 6px 10px;" />
+        </div>
+        <div id="leagueTeamsGrid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px;">
+          <div class="muted-note">Sync your private ESPN league in League &amp; Rules to load all team rosters and benches.</div>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 3: LEAGUE SYNC & COMMISSIONER RULES -->
     <section id="tab-rules" class="panel">
       <div class="card guide-card">
@@ -208,6 +228,6 @@
   </main>
 
   <script src="app.js"></script>
-  <script src="espn-sync.js?v=4"></script>
+  <script src="espn-sync.js?v=5"></script>
 </body>
 </html>

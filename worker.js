@@ -1,3 +1,11 @@
+const POS_MAP = { 1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "D/ST" };
+const NFL_TEAM_MAP = {
+  1: "ATL", 2: "BUF", 3: "CHI", 4: "CIN", 5: "CLE", 6: "DAL", 7: "DEN", 8: "DET",
+  9: "GB", 10: "TEN", 11: "IND", 12: "KC", 13: "LV", 14: "LAR", 15: "MIA", 16: "MIN",
+  17: "NE", 18: "NO", 19: "NYG", 20: "NYJ", 21: "PHI", 22: "ARI", 23: "PIT", 24: "LAC",
+  25: "SF", 26: "SEA", 27: "TB", 28: "WAS", 29: "CAR", 30: "JAX", 33: "BAL", 34: "HOU"
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -29,13 +37,8 @@ export default {
         swid = `{${swid}}`;
       }
 
-      const views = [
-        "mTeam",
-        "mRoster",
-        "mSettings",
-        "mTransactions2"
-      ].map(v => `view=${v}`).join("&");
-
+      const views = ["mTeam", "mRoster", "mSettings", "mTransactions2"]
+        .map(v => `view=${v}`).join("&");
       const espnUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}?${views}`;
 
       const headers = {
@@ -66,28 +69,59 @@ export default {
         const leagueName = raw?.settings?.name || `ESPN League ${leagueId}`;
 
         const teamMap = {};
-        for (const t of (raw.teams || [])) {
-          const name = (t.name || `${t.location || ""} ${t.nickname || ""}`).trim() || `Team ${t.id}`;
-          teamMap[t.id] = name;
-        }
-
+        const teamsList = [];
         const takenPlayers = {};
         const playerNames = {};
+
         for (const t of (raw.teams || [])) {
-          const ownerName = teamMap[t.id] || `Team ${t.id}`;
-          const entries = t?.roster?.entries || [];
-          for (const entry of entries) {
+          const ownerName = (t.name || `${t.location || ""} ${t.nickname || ""}`).trim() || `Team ${t.id}`;
+          teamMap[t.id] = ownerName;
+
+          const ov = t?.record?.overall || {};
+          const record = (ov.wins != null && ov.losses != null)
+            ? `${ov.wins}-${ov.losses}${ov.ties ? "-" + ov.ties : ""}`
+            : "";
+
+          const starters = [];
+          const bench = [];
+          const ir = [];
+
+          for (const entry of (t?.roster?.entries || [])) {
             const p = entry?.playerPoolEntry?.player;
-            if (p && p.fullName) {
-              const lowerName = p.fullName.trim().toLowerCase();
-              takenPlayers[lowerName] = ownerName;
-              // Also index D/ST by nickname (e.g. "commanders d/st" -> "commanders")
-              if (lowerName.endsWith(" d/st")) {
-                takenPlayers[lowerName.replace(" d/st", "").trim()] = ownerName;
-              }
-              playerNames[p.id] = p.fullName.trim();
+            if (!p || !p.fullName) continue;
+
+            const fullName = p.fullName.trim();
+            const lowerName = fullName.toLowerCase();
+            takenPlayers[lowerName] = ownerName;
+            if (lowerName.endsWith(" d/st")) {
+              takenPlayers[lowerName.replace(" d/st", "").trim()] = ownerName;
+            }
+            playerNames[p.id] = fullName;
+
+            const playerObj = {
+              name: fullName,
+              pos: POS_MAP[p.defaultPositionId] || "FLEX",
+              nflTeam: NFL_TEAM_MAP[p.proTeamId] || "FA",
+              status: p.injuryStatus && p.injuryStatus !== "ACTIVE" ? p.injuryStatus : ""
+            };
+
+            if (entry.lineupSlotId === 20) {
+              bench.push(playerObj);
+            } else if (entry.lineupSlotId === 21) {
+              ir.push(playerObj);
+            } else {
+              starters.push(playerObj);
             }
           }
+
+          teamsList.push({
+            id: t.id,
+            name: ownerName,
+            record,
+            starters,
+            bench,
+            ir
+          });
         }
 
         const txList = (raw.transactions || [])
@@ -95,7 +129,6 @@ export default {
           .sort((a, b) => (b.processDate || b.proposedDate || 0) - (a.processDate || a.proposedDate || 0))
           .slice(0, 20);
 
-        // Collect any dropped/unrostered player IDs missing from playerNames
         const missingIds = new Set();
         for (const tx of txList) {
           for (const item of (tx.items || [])) {
@@ -105,33 +138,62 @@ export default {
           }
         }
 
-        // Resolve missing dropped player & D/ST names in one ESPN API call
+        // Parallelize dropped player name lookup + top 35 available free agents in this league
+        const extraCalls = [];
+
         if (missingIds.size > 0) {
-          try {
-            const lookupUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/players?view=players_wl`;
-            const filterHeader = JSON.stringify({
-              players: {
-                filterIds: { value: Array.from(missingIds) }
-              }
-            });
-            const lookupResp = await fetch(lookupUrl, {
+          const lookupUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/players?view=players_wl`;
+          extraCalls.push(
+            fetch(lookupUrl, {
               headers: {
                 ...headers,
-                "x-fantasy-filter": filterHeader
+                "x-fantasy-filter": JSON.stringify({ players: { filterIds: { value: Array.from(missingIds) } } })
               }
-            });
-            if (lookupResp.ok) {
-              const playersData = await lookupResp.json();
-              for (const p of (Array.isArray(playersData) ? playersData : [])) {
-                if (p && p.id && p.fullName) {
-                  playerNames[p.id] = p.fullName.trim();
+            })
+              .then(r => (r.ok ? r.json() : []))
+              .then(playersData => {
+                for (const p of (Array.isArray(playersData) ? playersData : [])) {
+                  if (p && p.id && p.fullName) playerNames[p.id] = p.fullName.trim();
                 }
-              }
-            }
-          } catch (_) {
-            // Non-fatal: fall back to Player #ID if lookup fails
-          }
+              })
+              .catch(() => {})
+          );
         }
+
+        let freeAgents = [];
+        const faUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}?view=kona_player_info`;
+        const faFilter = JSON.stringify({
+          players: {
+            filterStatus: { value: ["FREEAGENT", "WAIVERS"] },
+            filterSlotIds: { value: [0, 2, 4, 6, 16, 17, 23] },
+            limit: 35,
+            sortPercOwned: { sortPriority: 1, sortAsc: false }
+          }
+        });
+        extraCalls.push(
+          fetch(faUrl, { headers: { ...headers, "x-fantasy-filter": faFilter } })
+            .then(r => (r.ok ? r.json() : null))
+            .then(faRaw => {
+              const list = faRaw?.players || [];
+              freeAgents = list
+                .map(entry => {
+                  const p = entry?.player;
+                  if (!p || !p.fullName) return null;
+                  const own = p.ownership || {};
+                  return {
+                    name: p.fullName.trim(),
+                    pos: POS_MAP[p.defaultPositionId] || "FLEX",
+                    nflTeam: NFL_TEAM_MAP[p.proTeamId] || "FA",
+                    pctOwned: typeof own.percentOwned === "number" ? Number(own.percentOwned.toFixed(1)) : 0,
+                    pctChange: typeof own.percentChange === "number" ? Number(own.percentChange.toFixed(1)) : 0
+                  };
+                })
+                .filter(Boolean);
+            })
+            .catch(() => {})
+        );
+
+        await Promise.all(extraCalls);
 
         const recentMoves = [];
         for (const tx of txList) {
@@ -155,7 +217,9 @@ export default {
           ok: true,
           league_name: leagueName,
           taken_players: takenPlayers,
-          recent_moves: recentMoves
+          recent_moves: recentMoves,
+          teams: teamsList,
+          free_agents: freeAgents
         }), {
           status: 200,
           headers: { "Content-Type": "application/json" }
