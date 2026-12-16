@@ -12,7 +12,7 @@
   <header class="topbar">
     <div>
       <h1>FANTASY FAN</h1>
-      <span class="badge">READ-ONLY CO-PILOT · LOCAL OLLAMA</span>
+      <span id="seasonBadge" class="badge">READ-ONLY CO-PILOT · LOCAL OLLAMA</span>
     </div>
     <div class="top-controls">
       <div class="platform-switch" role="group" aria-label="Fantasy Platform">
@@ -22,7 +22,7 @@
       <select id="modelSelect" title="Local Ollama Model">
         <option value="gemma3:4b">gemma3:4b (Fast Local)</option>
       </select>
-      <button id="refreshDbBtn" class="btn-secondary" title="Force-update active NFL players, teams, and injury tags from Sleeper">Refresh NFL DB</button>
+      <button id="refreshDbBtn" class="btn-secondary" title="Force-update active NFL players, trades, retirements, and injury tags">Refresh NFL DB</button>
       <button id="refreshBtn" class="btn-secondary">Sync Wire</button>
     </div>
   </header>
@@ -44,13 +44,22 @@
             Filter wire to matches only
           </label>
         </div>
-        <input id="rosterInput" type="text" placeholder="e.g. Saquon Barkley, Brock Bowers, Jaylen Waddle, Baker Mayfield..." />
+        <input id="rosterInput" type="text" placeholder="Type any player or team name to highlight & filter live..." />
         <small id="matchSummary" class="muted-note"></small>
+      </div>
+
+      <!-- INTERACTIVE PLAYER / TEAM STATS INSPECTOR DRAWER -->
+      <div id="inspectorCard" class="card inspector-card hidden">
+        <div class="row-between" style="margin-bottom: 8px;">
+          <h2 id="inspectorTitle" style="margin-bottom: 0;">Player / Team Snapshot</h2>
+          <button id="closeInspectorBtn" class="btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;">Close</button>
+        </div>
+        <div id="inspectorBody" class="inspector-body"></div>
       </div>
 
       <div class="card">
         <div class="row-between">
-          <h2 id="trendingTitle">Hot Waiver Pickups (Market Velocity · ESPN Mode)</h2>
+          <h2 id="trendingTitle">Hot Waiver Pickups (Click any player for live stats)</h2>
           <small id="dbStatus" class="muted-note">Live NFL DB ready</small>
         </div>
         <div id="trendingList" class="chip-grid">Loading...</div>
@@ -58,7 +67,7 @@
 
       <div class="card">
         <div class="row-between">
-          <h2>Breaking NFL Wire (All 32 Teams · ESPN)</h2>
+          <h2>Breaking NFL Wire (All 32 Teams · Click highlighted names for stats)</h2>
           <small id="wireStatus">Syncing...</small>
         </div>
         <div id="newsList" class="news-list">Loading latest headlines...</div>
@@ -70,8 +79,8 @@
       <div class="card">
         <div class="grid-3">
           <div>
-            <label for="teamNameInput">Your Team Name</label>
-            <input id="teamNameInput" type="text" value="The Team of Crashouts" placeholder="e.g. The Team of Crashouts" />
+            <label for="teamNameInput">Your Team Name (Auto-Locates Your Column)</label>
+            <input id="teamNameInput" type="text" placeholder="Enter your fantasy team name..." />
           </div>
           <div>
             <label for="teamCountSelect">League Size &amp; Scoring</label>
@@ -79,9 +88,9 @@
               <select id="teamCountSelect">
                 <option value="8">8-Team</option>
                 <option value="10">10-Team</option>
-                <option value="12">12-Team</option>
+                <option value="12" selected>12-Team</option>
                 <option value="14">14-Team</option>
-                <option value="16" selected>16-Team</option>
+                <option value="16">16-Team</option>
               </select>
               <select id="scoringSelect">
                 <option value="PPR" selected>PPR</option>
@@ -93,14 +102,14 @@
           <div>
             <label for="lensSelect">Review Perspective</label>
             <select id="lensSelect">
-              <option value="retrospective" selected>2026 Season Retrospective (Hindsight)</option>
-              <option value="predraft">Pre-Week 1 Draft Grade</option>
+              <option value="predraft" selected>Pre-Week 1 / Live Draft Grade</option>
+              <option value="retrospective">Mid / End-of-Season Retrospective</option>
             </select>
           </div>
         </div>
 
         <div class="upload-box">
-          <label for="boardFileInput">Attach Full 16-Team Draft Board (.PNG / .JPG Screenshot or .PDF Recap — Isolates Your Team vs. Other 15 Teams)</label>
+          <label for="boardFileInput">Attach Any Draft Board (.PNG / .JPG Screenshot or .PDF Recap — Flags Smudged Cells Instead of Guessing)</label>
           <input id="boardFileInput" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" />
           <div id="fileStatus" class="muted-note" style="margin-top: 6px;"></div>
           <div id="imagePreviewWrap" class="hidden" style="margin-top: 8px;">
@@ -109,15 +118,15 @@
           </div>
         </div>
 
-        <label for="myConfirmedPicks" style="margin-top: 12px;">Your Confirmed Roster Picks (Ground Truth for Your Team)</label>
-        <input id="myConfirmedPicks" type="text" placeholder="e.g. Saquon Barkley, Brock Bowers, Jaylen Waddle, David Montgomery, Brian Thomas Jr., Jonathon Brooks, Chris Godwin, Tyler Allgeier, Keenan Allen, Adonai Mitchell, Giants D/ST, Darren Waller, Baker Mayfield, Will Lutz, Jaydon Blue" />
+        <label for="myConfirmedPicks" style="margin-top: 12px;">Optional Clarifications / Confirmed Picks</label>
+        <input id="myConfirmedPicks" type="text" placeholder="Optional: clarify smudged cells or confirm specific picks..." />
 
-        <label for="draftInput" style="margin-top: 12px;">Structured Draft JSON (Your Team + Other 15 Teams' Verified Pool)</label>
-        <textarea id="draftInput" rows="8" placeholder="Attach a PNG/PDF above to auto-parse all 16 teams into structured JSON, or paste picks directly..."></textarea>
+        <label for="draftInput" style="margin-top: 12px;">Auto-Extracted Draft JSON (Includes Smudged/Uncertain Cells for AI Interview Check)</label>
+        <textarea id="draftInput" rows="9" placeholder="Attach a draft screenshot or PDF above to automatically extract your team's column, rival picks, and any smudged cells..."></textarea>
 
         <div class="btn-row">
           <button id="analyzeDraftBtn" class="btn-primary">Run AI Film Room</button>
-          <button id="loadSampleBtn" class="btn-secondary">Load Sample</button>
+          <button id="loadSampleBtn" class="btn-secondary">Generate Live Sample</button>
         </div>
       </div>
 
@@ -134,7 +143,7 @@
         <div id="filmChatThread" class="chat-thread"></div>
 
         <div class="followup-bar">
-          <textarea id="followupInput" rows="2" placeholder="Reply to clarify or correct the AI (e.g. 'Compare my WR depth against the rest of the 16-team board...')"></textarea>
+          <textarea id="followupInput" rows="2" placeholder="Answer the AI's clarifying questions about smudged cells or ask follow-up questions..."></textarea>
           <button id="sendFollowupBtn" class="btn-primary" style="flex: 0 0 auto;">Send Reply</button>
         </div>
       </div>
@@ -142,13 +151,18 @@
 
     <!-- TAB 3: LEAGUE SYNC & COMMISSIONER RULES -->
     <section id="tab-rules" class="panel">
+      <div class="card guide-card">
+        <h2 id="guideTitle">How to Find Your ESPN League ID (Step-by-Step)</h2>
+        <ol id="guideSteps" class="guide-steps"></ol>
+      </div>
+
       <div class="card">
         <h2 id="syncCardTitle">Connect ESPN League</h2>
         <p class="muted-note" style="margin-bottom: 12px;" id="syncCardHint">
-          Enter a public ESPN League ID to auto-import scoring &amp; roster slots, or paste custom commissioner rules below.
+          Paste your numeric League ID below to auto-import league size, roster slots, and custom scoring.
         </p>
         <div class="btn-row" style="margin-top: 0;">
-          <input id="leagueIdInput" type="text" placeholder="Enter ESPN League ID (e.g. 387659)..." />
+          <input id="leagueIdInput" type="text" placeholder="Enter ESPN League ID (e.g. 1234567)..." />
           <button id="fetchLeagueBtn" class="btn-primary" style="flex: 0 0 auto;">Import League Rules</button>
         </div>
         <small id="leagueSyncStatus" class="muted-note" style="margin-top: 8px;"></small>

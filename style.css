@@ -153,3 +153,52 @@ input, textarea {
   border-top: 1px solid var(--border);
   align-items: flex-end;
 }
+
+.chip { cursor: pointer; transition: transform 0.1s ease, border-color 0.15s ease; }
+.chip:hover { border-color: var(--accent); transform: translateY(-1px); }
+
+.entity-link {
+  color: #c4b5fd;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.entity-link:hover { color: #ffffff; background: rgba(124, 58, 237, 0.28); border-radius: 4px; }
+
+.inspector-card {
+  border-color: var(--accent);
+  background: #141927;
+}
+.inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.stat-pill {
+  background: #0b0f17;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.stat-pill .stat-label { display: block; font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+.stat-pill .stat-val { font-size: 0.98rem; font-weight: 700; color: #fff; }
+
+.guide-card { border-left: 3px solid var(--green); }
+.guide-steps {
+  padding-left: 20px;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: var(--text);
+}
+.guide-steps li { margin-bottom: 6px; }
+.guide-steps code {
+  background: #0a0d12;
+  border: 1px solid var(--border);
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: #a78bfa;
+  font-size: 0.84rem;
+}
