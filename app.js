@@ -1,4 +1,4 @@
-﻿const OLLAMA_URL = 'http://localhost:11434/api/chat';
+const OLLAMA_URL = 'http://localhost:11434/api/chat';
 const FANTASY_POSITIONS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
 const DB_REFRESH_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -1257,3 +1257,12 @@ document.getElementById('followupInput').addEventListener('keydown', (e) => {
 
 syncNflSeason().then(loadWire);
 setInterval(loadWire, 2 * 60 * 1000);
+
+document.getElementById('recheckCookieBtn')?.addEventListener('click', async () => {
+  const ok = await syncPrivateEspnRelay();
+  if (ok) renderWire();
+});
+
+document.getElementById('toggleMovesBtn')?.addEventListener('click', () => {
+  document.getElementById('waiverMovesList')?.classList.toggle('hidden');
+});
