@@ -22,6 +22,7 @@
       <select id="modelSelect" title="Local Ollama Model">
         <option value="gemma3:4b">gemma3:4b (Fast Local)</option>
       </select>
+      <button id="refreshDbBtn" class="btn-secondary" title="Force-update active NFL players, teams, and injury tags from Sleeper">Refresh NFL DB</button>
       <button id="refreshBtn" class="btn-secondary">Sync Wire</button>
     </div>
   </header>
@@ -43,14 +44,14 @@
             Filter wire to matches only
           </label>
         </div>
-        <input id="rosterInput" type="text" placeholder="e.g. Saquon Barkley, Baker Mayfield, Brock Bowers, Jaylen Waddle..." />
+        <input id="rosterInput" type="text" placeholder="e.g. Saquon Barkley, Brock Bowers, Jaylen Waddle, Baker Mayfield..." />
         <small id="matchSummary" class="muted-note"></small>
       </div>
 
       <div class="card">
         <div class="row-between">
           <h2 id="trendingTitle">Hot Waiver Pickups (Market Velocity · ESPN Mode)</h2>
-          <small class="muted-note">Highlights players on your watchlist</small>
+          <small id="dbStatus" class="muted-note">Live NFL DB ready</small>
         </div>
         <div id="trendingList" class="chip-grid">Loading...</div>
       </div>
@@ -64,27 +65,30 @@
       </div>
     </section>
 
-    <!-- TAB 2: DRAFT FILM ROOM (PNG-TO-JSON PARSER + FAST MULTI-TURN CHAT) -->
+    <!-- TAB 2: DRAFT FILM ROOM -->
     <section id="tab-film" class="panel">
       <div class="card">
         <div class="grid-3">
           <div>
-            <label for="teamCountSelect">League Size</label>
-            <select id="teamCountSelect">
-              <option value="8">8-Team</option>
-              <option value="10">10-Team</option>
-              <option value="12">12-Team</option>
-              <option value="14">14-Team</option>
-              <option value="16" selected>16-Team</option>
-            </select>
+            <label for="teamNameInput">Your Team Name</label>
+            <input id="teamNameInput" type="text" value="The Team of Crashouts" placeholder="e.g. The Team of Crashouts" />
           </div>
           <div>
-            <label for="scoringSelect">Scoring Format</label>
-            <select id="scoringSelect">
-              <option value="PPR" selected>PPR</option>
-              <option value="Half-PPR">Half-PPR</option>
-              <option value="Standard">Standard</option>
-            </select>
+            <label for="teamCountSelect">League Size &amp; Scoring</label>
+            <div style="display: flex; gap: 6px;">
+              <select id="teamCountSelect">
+                <option value="8">8-Team</option>
+                <option value="10">10-Team</option>
+                <option value="12">12-Team</option>
+                <option value="14">14-Team</option>
+                <option value="16" selected>16-Team</option>
+              </select>
+              <select id="scoringSelect">
+                <option value="PPR" selected>PPR</option>
+                <option value="Half-PPR">Half-PPR</option>
+                <option value="Standard">Standard</option>
+              </select>
+            </div>
           </div>
           <div>
             <label for="lensSelect">Review Perspective</label>
@@ -96,7 +100,7 @@
         </div>
 
         <div class="upload-box">
-          <label for="boardFileInput">Attach Draft Board (.PNG / .JPG Screenshot or .PDF Recap — Auto-Compressed to Lightweight JSON)</label>
+          <label for="boardFileInput">Attach Full 16-Team Draft Board (.PNG / .JPG Screenshot or .PDF Recap — Isolates Your Team vs. Other 15 Teams)</label>
           <input id="boardFileInput" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" />
           <div id="fileStatus" class="muted-note" style="margin-top: 6px;"></div>
           <div id="imagePreviewWrap" class="hidden" style="margin-top: 8px;">
@@ -105,11 +109,11 @@
           </div>
         </div>
 
-        <label for="myConfirmedPicks" style="margin-top: 12px;">Your Confirmed Picks (Highest Priority Ground Truth)</label>
-        <input id="myConfirmedPicks" type="text" placeholder="e.g. Barkley, Bowers, Waddle, Montgomery, BTJ, Baker Mayfield (Rd 14), Kicker (Rd 15), Jaydon Blue..." />
+        <label for="myConfirmedPicks" style="margin-top: 12px;">Your Confirmed Roster Picks (Ground Truth for Your Team)</label>
+        <input id="myConfirmedPicks" type="text" placeholder="e.g. Saquon Barkley, Brock Bowers, Jaylen Waddle, David Montgomery, Brian Thomas Jr., Jonathon Brooks, Chris Godwin, Tyler Allgeier, Keenan Allen, Adonai Mitchell, Giants D/ST, Darren Waller, Baker Mayfield, Will Lutz, Jaydon Blue" />
 
-        <label for="draftInput" style="margin-top: 12px;">Parsed Draft JSON / Board Context (Auto-populated from PNG or PDF — editable)</label>
-        <textarea id="draftInput" rows="8" placeholder="Attach a PNG/PDF above to auto-parse into compact JSON, or paste picks directly..."></textarea>
+        <label for="draftInput" style="margin-top: 12px;">Structured Draft JSON (Your Team + Other 15 Teams' Verified Pool)</label>
+        <textarea id="draftInput" rows="8" placeholder="Attach a PNG/PDF above to auto-parse all 16 teams into structured JSON, or paste picks directly..."></textarea>
 
         <div class="btn-row">
           <button id="analyzeDraftBtn" class="btn-primary">Run AI Film Room</button>
@@ -130,7 +134,7 @@
         <div id="filmChatThread" class="chat-thread"></div>
 
         <div class="followup-bar">
-          <textarea id="followupInput" rows="2" placeholder="Reply to clarify or correct the AI (e.g. 'I drafted Baker Mayfield in Rd 14 and a kicker in Rd 15, Jaydon Blue is a free agent, and BTJ was mediocre...')"></textarea>
+          <textarea id="followupInput" rows="2" placeholder="Reply to clarify or correct the AI (e.g. 'Compare my WR depth against the rest of the 16-team board...')"></textarea>
           <button id="sendFollowupBtn" class="btn-primary" style="flex: 0 0 auto;">Send Reply</button>
         </div>
       </div>

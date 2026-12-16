@@ -44,17 +44,20 @@ applyPlatformUI();
 const customRulesInput = document.getElementById('customRulesInput');
 const leagueIdInput = document.getElementById('leagueIdInput');
 const myConfirmedPicks = document.getElementById('myConfirmedPicks');
+const teamNameInput = document.getElementById('teamNameInput');
 const rosterInput = document.getElementById('rosterInput');
 const filterToggle = document.getElementById('filterToggle');
 
 customRulesInput.value = localStorage.getItem('ff_custom_rules') || '';
 leagueIdInput.value = localStorage.getItem('ff_league_id') || '';
 myConfirmedPicks.value = localStorage.getItem('ff_confirmed_picks') || '';
+teamNameInput.value = localStorage.getItem('ff_team_name') || 'The Team of Crashouts';
 rosterInput.value = localStorage.getItem('ff_roster') || '';
 
 customRulesInput.addEventListener('input', () => localStorage.setItem('ff_custom_rules', customRulesInput.value));
 leagueIdInput.addEventListener('input', () => localStorage.setItem('ff_league_id', leagueIdInput.value));
 myConfirmedPicks.addEventListener('input', () => localStorage.setItem('ff_confirmed_picks', myConfirmedPicks.value));
+teamNameInput.addEventListener('input', () => localStorage.setItem('ff_team_name', teamNameInput.value));
 
 // Tab switching
 document.querySelectorAll('.tab').forEach((btn) => {
@@ -138,7 +141,7 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
   }
 });
 
-// Fast text-only streaming Ollama helper with AbortController + token cap
+// Fast text-only streaming Ollama helper
 async function streamOllamaChat(messages, onChunk, signal = null) {
   const model = document.getElementById('modelSelect').value || 'gemma3:4b';
   const res = await fetch(OLLAMA_URL, {
@@ -150,7 +153,7 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
       stream: true,
       options: {
         num_predict: 650,
-        temperature: 0.4,
+        temperature: 0.25,
       },
       messages,
     }),
@@ -182,15 +185,19 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
   return fullText;
 }
 
-// Cache live NFL players (24h)
-async function getPlayersMap() {
+// Fetch & cache live NFL players (supports forceRefresh)
+async function getPlayersMap(forceRefresh = false) {
+  const dbStatus = document.getElementById('dbStatus');
   const cachedTime = Number(localStorage.getItem('ff_players_v2_ts') || 0);
   const cachedData = localStorage.getItem('ff_players_v2_map');
-  if (cachedData && Date.now() - cachedTime < 24 * 60 * 60 * 1000) {
+
+  if (!forceRefresh && cachedData && Date.now() - cachedTime < 24 * 60 * 60 * 1000) {
     cachedPlayersMap = JSON.parse(cachedData);
+    if (dbStatus) dbStatus.textContent = `NFL DB synced ${new Date(cachedTime).toLocaleDateString()}`;
     return cachedPlayersMap;
   }
 
+  if (dbStatus) dbStatus.textContent = 'Syncing live Sleeper NFL DB...';
   const res = await fetch('https://api.sleeper.app/v1/players/nfl');
   const allPlayers = await res.json();
   const slim = {};
@@ -206,14 +213,22 @@ async function getPlayersMap() {
       };
     }
   }
+  const now = Date.now();
   localStorage.setItem('ff_players_v2_map', JSON.stringify(slim));
-  localStorage.setItem('ff_players_ts', String(Date.now()));
+  localStorage.setItem('ff_players_v2_ts', String(now));
   cachedPlayersMap = slim;
+  if (dbStatus) dbStatus.textContent = `NFL DB updated ${new Date(now).toLocaleTimeString()}`;
   return slim;
 }
 
-// Extract verified NFL players mentioned in raw text
+document.getElementById('refreshDbBtn').addEventListener('click', () => getPlayersMap(true));
+
+// Match verified NFL players mentioned in any text
 function extractVerifiedPlayers(rawText) {
+  if (Object.keys(cachedPlayersMap).length === 0) {
+    const cachedData = localStorage.getItem('ff_players_v2_map');
+    if (cachedData) cachedPlayersMap = JSON.parse(cachedData);
+  }
   const lower = (rawText || '').toLowerCase();
   const matches = [];
   const seen = new Set();
@@ -229,10 +244,35 @@ function extractVerifiedPlayers(rawText) {
         status: p.injury,
         exp: p.exp,
       });
-      if (matches.length >= 80) break;
+      if (matches.length >= 160) break;
     }
   }
   return matches;
+}
+
+// Post-response Hallucination Scanner: checks capitalized First Last names against live Sleeper DB
+function verifyAiResponseNames(aiText) {
+  if (Object.keys(cachedPlayersMap).length === 0) return null;
+  const knownLower = new Set(Object.values(cachedPlayersMap).map((p) => p.name.toLowerCase()));
+  const ignorePhrases = new Set([
+    'Overall Grade', 'Roster Identity', 'Best Steals', 'Key Snipe', 'Top Takeaways',
+    'Fantasy Fan', 'Film Room', 'Steady Wins', 'Pre-Week', 'Season Retrospective',
+    'Super Bowl', 'Pro Bowl', 'Draft Board', 'League Size', 'Running Back',
+    'Wide Receiver', 'Tight End', 'Quarterback', 'Waiver Wire', 'Red Zone',
+  ]);
+
+  const regex = /\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}(?:\s+(?:Jr\.|Sr\.|II|III))?)\b/g;
+  const unverified = new Set();
+  let match;
+  while ((match = regex.exec(aiText)) !== null) {
+    const candidate = match[1].trim();
+    if (ignorePhrases.has(candidate)) continue;
+    const normalized = candidate.replace(/\s+(Jr\.|Sr\.|II|III)$/i, '').toLowerCase();
+    if (!knownLower.has(candidate.toLowerCase()) && !knownLower.has(normalized)) {
+      unverified.add(candidate);
+    }
+  }
+  return Array.from(unverified);
 }
 
 // Downscale + grayscale-enhance PNG in browser canvas so OCR runs fast & crisp
@@ -257,18 +297,23 @@ async function preprocessImageForOCR(file) {
   });
 }
 
-// Compress raw OCR or PDF text into a compact JSON draft object
+// Compress raw OCR/PDF text into separated JSON: myTeam vs other15Teams
 function buildCompressedDraftJSON(rawText, sourceLabel) {
-  if (Object.keys(cachedPlayersMap).length === 0) {
-    const cachedData = localStorage.getItem('ff_players_v2_map');
-    if (cachedData) cachedPlayersMap = JSON.parse(cachedData);
-  }
-  const verifiedPlayers = extractVerifiedPlayers(rawText);
-  const compactLines = rawText
+  const myTeamName = teamNameInput.value.trim() || 'My Team';
+  const myConfirmedList = extractVerifiedPlayers(myConfirmedPicks.value);
+  const myConfirmedNames = new Set(myConfirmedList.map((p) => p.name));
+
+  // Scan full board for all verified players, separating user's roster from the rest of the league
+  const allBoardPlayers = extractVerifiedPlayers(rawText);
+  const otherTeamsPool = allBoardPlayers.filter((p) => !myConfirmedNames.has(p.name));
+
+  // Also grab any OCR lines directly mentioning the user's team name
+  const teamKeyword = myTeamName.toLowerCase();
+  const teamMatchedLines = rawText
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter((l) => l.length >= 3)
-    .slice(0, 90);
+    .filter((l) => l.toLowerCase().includes(teamKeyword))
+    .slice(0, 25);
 
   return JSON.stringify(
     {
@@ -276,9 +321,12 @@ function buildCompressedDraftJSON(rawText, sourceLabel) {
       platform: activePlatform,
       leagueSize: Number(document.getElementById('teamCountSelect').value),
       scoring: document.getElementById('scoringSelect').value,
-      confirmedUserPicks: myConfirmedPicks.value.trim() || 'See user input',
-      detectedRosterPool: verifiedPlayers,
-      extractedBoardLines: compactLines,
+      myTeam: {
+        teamName: myTeamName,
+        confirmedRoster: myConfirmedList.length ? myConfirmedList : myConfirmedPicks.value.trim(),
+        ocrTeamLines: teamMatchedLines,
+      },
+      otherTeamsDraftedPool: otherTeamsPool,
     },
     null,
     2
@@ -289,18 +337,21 @@ function buildLiveNflContext(textToScan) {
   const verified = extractVerifiedPlayers(`${textToScan} ${myConfirmedPicks.value} ${rosterInput.value}`);
   const rules = customRulesInput.value.trim();
   const confirmed = myConfirmedPicks.value.trim();
+  const myTeam = teamNameInput.value.trim() || 'My Team';
   const format = `${document.getElementById('teamCountSelect').value}-Team ${document.getElementById('scoringSelect').value} (${activePlatform})`;
 
   return (
-    `=== LEAGUE & COMMISSIONER RULES ===\n` +
-    `Format: ${format}\n` +
-    `Rules: ${rules || 'Standard rules'}\n` +
-    (confirmed ? `CONFIRMED USER PICKS (ABSOLUTE GROUND TRUTH): ${confirmed}\n` : '') +
-    `=== LIVE 2026 NFL DATA (${new Date().toLocaleDateString()}) ===\n` +
+    `=== LEAGUE & TEAM IDENTITY ===\n` +
+    `User Team Name: "${myTeam}" | Format: ${format}\n` +
+    `Commissioner Rules: ${rules || 'Standard rules'}\n` +
+    (confirmed ? `USER'S CONFIRMED ROSTER ("${myTeam}"): ${confirmed}\n` : '') +
+    `=== LIVE 2026 NFL VERIFIED DATABASE (${new Date().toLocaleDateString()}) ===\n` +
     (verified.length
-      ? `Verified Players: ${verified.slice(0, 40).map((p) => `${p.name} (${p.pos}, ${p.team}, ${p.status})`).join('; ')}\n`
+      ? `Verified Active Players: ${verified.slice(0, 75).map((p) => `${p.name} (${p.pos}, ${p.team}, ${p.status})`).join('; ')}\n`
       : '') +
-    `RULE: Keep responses concise and direct. Never invent fake player names.`
+    `STRICT GROUNDING RULES:\n` +
+    `1. Only grade "${myTeam}" using players in myTeam / USER'S CONFIRMED ROSTER. Players in otherTeamsDraftedPool belong to the other 15 teams.\n` +
+    `2. NEVER recommend, name, or invent any player who is not explicitly listed in Verified Active Players above.`
   );
 }
 
@@ -310,7 +361,7 @@ async function loadWire() {
   status.textContent = 'Syncing...';
   try {
     const [playersMap, newsRes, trendRes] = await Promise.all([
-      getPlayersMap(),
+      getPlayersMap(false),
       fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=35'),
       fetch('https://api.sleeper.app/v1/players/nfl/trending/add?lookback_hours=24&limit=18'),
     ]);
@@ -448,15 +499,32 @@ function appendChatBubble(role, initialText) {
 
   const label = document.createElement('span');
   label.className = 'chat-role';
-  label.textContent = role === 'user' ? 'You' : 'Fantasy Fan Film Room';
+  label.textContent = role === 'user' ? 'You' : `Fantasy Fan Film Room · ${teamNameInput.value.trim() || 'My Team'}`;
 
   const body = document.createElement('div');
   body.textContent = initialText;
 
-  bubble.append(label, body);
+  const badge = document.createElement('div');
+  badge.className = 'muted-note hidden';
+  badge.style.marginTop = '8px';
+
+  bubble.append(label, body, badge);
   filmChatThread.appendChild(bubble);
   filmChatThread.scrollTop = filmChatThread.scrollHeight;
-  return body;
+  return { body, badge };
+}
+
+function attachVerificationBadge(badgeEl, aiText) {
+  const flagged = verifyAiResponseNames(aiText);
+  if (!flagged) return;
+  badgeEl.classList.remove('hidden');
+  if (flagged.length === 0) {
+    badgeEl.style.color = '#22c55e';
+    badgeEl.textContent = '✓ Live Sleeper DB Check: All player names verified active.';
+  } else {
+    badgeEl.style.color = '#f59e0b';
+    badgeEl.textContent = `⚠ Fact-Check Warning: Unverified/hallucinated name(s) detected: ${flagged.join(', ')}`;
+  }
 }
 
 stopStreamBtn.addEventListener('click', () => {
@@ -485,7 +553,7 @@ boardFileInput.addEventListener('change', async (e) => {
 
   if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
     imagePreviewWrap.classList.add('hidden');
-    fileStatus.textContent = 'Parsing PDF into compressed JSON...';
+    fileStatus.textContent = 'Parsing PDF into structured 16-team JSON...';
     try {
       const arrayBuf = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
@@ -497,12 +565,12 @@ boardFileInput.addEventListener('change', async (e) => {
       }
       const compressedJson = buildCompressedDraftJSON(extracted, `PDF (${pdf.numPages} pages): ${file.name}`);
       document.getElementById('draftInput').value = compressedJson;
-      fileStatus.textContent = `Compressed ${pdf.numPages}-page PDF into lightweight JSON (${compressedJson.length} chars) — zero lag.`;
+      fileStatus.textContent = `Compressed ${pdf.numPages}-page PDF into structured JSON (${compressedJson.length} chars).`;
     } catch (err) {
       fileStatus.textContent = 'Could not read PDF: ' + err.message;
     }
   } else if (file.type.startsWith('image/')) {
-    fileStatus.textContent = 'Downscaling PNG & running fast local OCR to build lightweight JSON...';
+    fileStatus.textContent = 'Downscaling PNG & running local OCR to separate your team from the other 15 teams...';
     try {
       const { previewUrl, ocrCanvas } = await preprocessImageForOCR(file);
       imagePreview.src = previewUrl;
@@ -522,7 +590,7 @@ boardFileInput.addEventListener('change', async (e) => {
 
       const compressedJson = buildCompressedDraftJSON(result.data.text || '', `PNG Screenshot: ${file.name}`);
       document.getElementById('draftInput').value = compressedJson;
-      fileStatus.textContent = `Done! Converted PNG into lightweight JSON (${compressedJson.length} chars) — no heavy image sent to Ollama.`;
+      fileStatus.textContent = `Done! Separated "${teamNameInput.value}" from the rest of the board (${compressedJson.length} chars).`;
     } catch (err) {
       fileStatus.textContent = 'PNG parse note: ' + err.message;
     }
@@ -531,23 +599,37 @@ boardFileInput.addEventListener('change', async (e) => {
 
 document.getElementById('loadSampleBtn').addEventListener('click', () => {
   const teams = Number(document.getElementById('teamCountSelect').value);
-  const myPick = Math.max(2, teams - 4);
-  const r2Pick = teams - myPick + 1;
-  const pad = (n) => String(n).padStart(2, '0');
-
+  const myTeam = teamNameInput.value.trim() || 'The Team of Crashouts';
   document.getElementById('draftInput').value = JSON.stringify(
     {
       platform: activePlatform,
       leagueSize: teams,
       scoring: document.getElementById('scoringSelect').value,
-      myPicks: [
-        `1.${pad(myPick)} Saquon Barkley (RB)`,
-        `2.${pad(r2Pick)} Brock Bowers (TE)`,
-        `3.${pad(myPick)} Jaylen Waddle (WR)`,
-        `4.${pad(r2Pick)} David Montgomery (RB)`,
-        `5.${pad(myPick)} Brian Thomas Jr. (WR)`,
-        `14.${pad(r2Pick)} Baker Mayfield (QB)`,
-        `15.${pad(myPick)} Will Lutz (K)`,
+      myTeam: {
+        teamName: myTeam,
+        confirmedRoster: [
+          'Saquon Barkley (RB, PHI)',
+          'Brock Bowers (TE, LV)',
+          'Jaylen Waddle (WR, DEN)',
+          'David Montgomery (RB, HOU)',
+          'Brian Thomas Jr. (WR, JAX)',
+          'Jonathon Brooks (RB, CAR)',
+          'Chris Godwin (WR, TB)',
+          'Tyler Allgeier (RB, ATL)',
+          'Keenan Allen (WR, SF)',
+          'Adonai Mitchell (WR, IND)',
+          'Giants D/ST (DEF, NYG)',
+          'Darren Waller (TE, NYG)',
+          'Baker Mayfield (QB, TB)',
+          'Will Lutz (K, DEN)',
+          'Jaydon Blue (RB, FA)',
+        ],
+      },
+      otherTeamsDraftedPool: [
+        'Jahmyr Gibbs (RB, DET)',
+        'Drake London (WR, ATL)',
+        'Tee Higgins (WR, CIN)',
+        'Jaxon Smith-Njigba (WR, SEA)',
       ],
     },
     null,
@@ -560,6 +642,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
   const card = document.getElementById('filmOutputCard');
   const draftText = document.getElementById('draftInput').value.trim();
   const confirmedText = myConfirmedPicks.value.trim();
+  const myTeam = teamNameInput.value.trim() || 'The Team of Crashouts';
 
   if (!draftText && !confirmedText) {
     card.classList.remove('hidden');
@@ -574,7 +657,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
   const lens = document.getElementById('lensSelect').value;
   const lensInstruction =
     lens === 'retrospective'
-      ? `Perspective: DECEMBER 2026 END-OF-SEASON RETROSPECTIVE. Judge picks by actual 2026 NFL season performance, injuries, and waiver/free-agent status—NOT pre-draft August hype.`
+      ? `Perspective: DECEMBER 2026 END-OF-SEASON RETROSPECTIVE. Evaluate "${myTeam}" based on actual 2026 NFL season performance, injuries (e.g. IR tags), and current teams—NOT pre-draft August hype.`
       : `Perspective: PRE-WEEK 1 DRAFT GRADE. Evaluate value vs. ADP and top 2 pre-Week 1 priorities.`;
 
   btn.disabled = true;
@@ -586,21 +669,22 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
   const liveContext = buildLiveNflContext(`${draftText} ${confirmedText}`);
   const userContent =
     `${liveContext}\n\n` +
-    (draftText ? `Compressed Draft JSON:\n${draftText}\n\n` : '') +
-    `Give a crisp, high-signal Film Room breakdown.`;
+    (draftText ? `Structured Draft JSON:\n${draftText}\n\n` : '') +
+    `Evaluate "${myTeam}" in context of the entire ${document.getElementById('teamCountSelect').value}-team board.`;
 
   filmChatHistory = [
     {
       role: 'system',
       content:
         `You are the Fantasy Fan Film Room coach (${activePlatform} 2026). ${lensInstruction} ` +
-        `Structure cleanly with: **Overall Grade & Roster Identity**, **Best Steals**, **Reaches / Busts**, **Key Snipe & Counterfactual**, and **Top 2 Takeaways**. ` +
-        `Keep it tight (under 350 words). When the user corrects a pick or 2026 outcome in follow-ups, accept it immediately and update your analysis.`,
+        `CRITICAL: Only evaluate "${myTeam}" on players in myTeam / USER'S CONFIRMED ROSTER. Use otherTeamsDraftedPool only to judge positional scarcity across the other 15 teams. ` +
+        `NEVER mention or recommend any player not listed in Verified Active Players. ` +
+        `Structure cleanly with: **Overall Grade & Roster Identity**, **Best Steals**, **Reaches / Busts**, **League Context (Other 15 Teams)**, and **Top 2 Next Moves**. Keep under 350 words.`,
     },
     { role: 'user', content: userContent },
   ];
 
-  const assistantBody = appendChatBubble('assistant', 'Analyzing compressed draft JSON...');
+  const { body: assistantBody, badge } = appendChatBubble('assistant', `Analyzing "${myTeam}" against the 16-team board...`);
 
   try {
     const reply = await streamOllamaChat(
@@ -612,6 +696,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
       activeAbortController.signal
     );
     filmChatHistory.push({ role: 'assistant', content: reply });
+    attachVerificationBadge(badge, reply);
   } catch (err) {
     assistantBody.textContent =
       err.name === 'AbortError' ? 'Generation stopped.' : `Error: ${err.message}`;
@@ -643,11 +728,12 @@ async function sendFollowup() {
   stopStreamBtn.classList.remove('hidden');
 
   appendChatBubble('user', text);
-  const assistantBody = appendChatBubble('assistant', 'Updating...');
+  const { body: assistantBody, badge } = appendChatBubble('assistant', 'Updating...');
 
+  const extraContext = buildLiveNflContext(text);
   filmChatHistory.push({
     role: 'user',
-    content: `${text}\n\n[Confirmed Picks: ${myConfirmedPicks.value.trim() || 'None'}]`,
+    content: `${text}\n\n[Live Grounding Check]\n${extraContext}`,
   });
 
   try {
@@ -660,6 +746,7 @@ async function sendFollowup() {
       activeAbortController.signal
     );
     filmChatHistory.push({ role: 'assistant', content: reply });
+    attachVerificationBadge(badge, reply);
   } catch (err) {
     assistantBody.textContent =
       err.name === 'AbortError' ? 'Reply stopped.' : `Error: ${err.message}`;
