@@ -9,9 +9,9 @@ if (window.pdfjsLib) {
 let cachedArticles = [];
 let cachedTrending = [];
 let cachedPlayersMap = {};
-let attachedImageBase64 = null;
 let activePlatform = localStorage.getItem('ff_platform') || 'ESPN';
 let filmChatHistory = [];
+let activeAbortController = null;
 
 // Platform Switcher (ESPN vs. Sleeper)
 const platBtns = document.querySelectorAll('.plat-btn');
@@ -138,15 +138,20 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
   }
 });
 
-// Multi-turn streaming Ollama helper (accepts full messages[] history)
-async function streamOllamaChat(messages, onChunk) {
+// Fast text-only streaming Ollama helper with AbortController + token cap
+async function streamOllamaChat(messages, onChunk, signal = null) {
   const model = document.getElementById('modelSelect').value || 'gemma3:4b';
   const res = await fetch(OLLAMA_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       model,
       stream: true,
+      options: {
+        num_predict: 650,
+        temperature: 0.4,
+      },
       messages,
     }),
   });
@@ -207,37 +212,99 @@ async function getPlayersMap() {
   return slim;
 }
 
-function buildLiveNflContext(textToScan) {
-  const lower = (textToScan || '').toLowerCase();
-  const matchedFacts = [];
-  const seenNames = new Set();
+// Extract verified NFL players mentioned in raw text
+function extractVerifiedPlayers(rawText) {
+  const lower = (rawText || '').toLowerCase();
+  const matches = [];
+  const seen = new Set();
 
   for (const p of Object.values(cachedPlayersMap)) {
-    if (!p.name || p.name.length < 4) continue;
-    if (lower.includes(p.name.toLowerCase()) && !seenNames.has(p.name)) {
-      seenNames.add(p.name);
-      const meta = [p.pos, p.team, p.depth, p.exp, `Status: ${p.injury}`].filter(Boolean).join(', ');
-      matchedFacts.push(`- ${p.name} (${meta})`);
-      if (matchedFacts.length >= 45) break;
+    if (!p.name || p.name.length < 5) continue;
+    if (lower.includes(p.name.toLowerCase()) && !seen.has(p.name)) {
+      seen.add(p.name);
+      matches.push({
+        name: p.name,
+        pos: p.pos,
+        team: p.team,
+        status: p.injury,
+        exp: p.exp,
+      });
+      if (matches.length >= 80) break;
     }
   }
+  return matches;
+}
 
+// Downscale + grayscale-enhance PNG in browser canvas so OCR runs fast & crisp
+async function preprocessImageForOCR(file) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 2200;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.filter = 'grayscale(100%) contrast(135%)';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({
+        previewUrl: img.src,
+        ocrCanvas: canvas,
+      });
+    };
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// Compress raw OCR or PDF text into a compact JSON draft object
+function buildCompressedDraftJSON(rawText, sourceLabel) {
+  if (Object.keys(cachedPlayersMap).length === 0) {
+    const cachedData = localStorage.getItem('ff_players_v2_map');
+    if (cachedData) cachedPlayersMap = JSON.parse(cachedData);
+  }
+  const verifiedPlayers = extractVerifiedPlayers(rawText);
+  const compactLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter((l) => l.length >= 3)
+    .slice(0, 90);
+
+  return JSON.stringify(
+    {
+      source: sourceLabel,
+      platform: activePlatform,
+      leagueSize: Number(document.getElementById('teamCountSelect').value),
+      scoring: document.getElementById('scoringSelect').value,
+      confirmedUserPicks: myConfirmedPicks.value.trim() || 'See user input',
+      detectedRosterPool: verifiedPlayers,
+      extractedBoardLines: compactLines,
+    },
+    null,
+    2
+  );
+}
+
+function buildLiveNflContext(textToScan) {
+  const verified = extractVerifiedPlayers(`${textToScan} ${myConfirmedPicks.value} ${rosterInput.value}`);
   const rules = customRulesInput.value.trim();
   const confirmed = myConfirmedPicks.value.trim();
   const format = `${document.getElementById('teamCountSelect').value}-Team ${document.getElementById('scoringSelect').value} (${activePlatform})`;
 
   return (
     `=== LEAGUE & COMMISSIONER RULES ===\n` +
-    `Platform & Format: ${format}\n` +
-    `Special Commissioner Rules:\n${rules || 'Standard rules (no custom overrides provided).'}\n` +
-    (confirmed ? `CONFIRMED USER PICKS (GROUND TRUTH — DO NOT CONTRADICT): ${confirmed}\n` : '') +
-    `=== LIVE 2026 NFL GROUNDING DATA (${new Date().toLocaleDateString()}) ===\n` +
-    (matchedFacts.length ? `Verified Active NFL Players:\n${matchedFacts.join('\n')}\n` : '') +
-    `ANTI-HALLUCINATION RULE: Never guess blurry text on a draft image. If a name is unclear, rely on the Confirmed User Picks above and Verified Active NFL Players.`
+    `Format: ${format}\n` +
+    `Rules: ${rules || 'Standard rules'}\n` +
+    (confirmed ? `CONFIRMED USER PICKS (ABSOLUTE GROUND TRUTH): ${confirmed}\n` : '') +
+    `=== LIVE 2026 NFL DATA (${new Date().toLocaleDateString()}) ===\n` +
+    (verified.length
+      ? `Verified Players: ${verified.slice(0, 40).map((p) => `${p.name} (${p.pos}, ${p.team}, ${p.status})`).join('; ')}\n`
+      : '') +
+    `RULE: Keep responses concise and direct. Never invent fake player names.`
   );
 }
 
-// Fetch live data
+// Fetch live wire
 async function loadWire() {
   const status = document.getElementById('wireStatus');
   status.textContent = 'Syncing...';
@@ -328,9 +395,9 @@ function renderWire() {
         btn.disabled = true;
         btn.textContent = 'Streaming...';
         resultBox.classList.remove('hidden');
-        resultBox.textContent = `Checking ${activePlatform} impact & commissioner rules...`;
+        resultBox.textContent = `Checking ${activePlatform} impact...`;
         try {
-          const liveContext = buildLiveNflContext(`${a.headline} ${a.description || ''} ${rosterInput.value}`);
+          const liveContext = buildLiveNflContext(`${a.headline} ${a.description || ''}`);
           await streamOllamaChat(
             [
               {
@@ -366,13 +433,14 @@ function renderWire() {
 
 document.getElementById('refreshBtn').addEventListener('click', loadWire);
 
-// --- TAB 2: MULTI-TURN DRAFT FILM ROOM ---
+// --- TAB 2: PNG/PDF-TO-JSON PARSER + FAST FILM ROOM CHAT ---
 
 const boardFileInput = document.getElementById('boardFileInput');
 const fileStatus = document.getElementById('fileStatus');
 const imagePreviewWrap = document.getElementById('imagePreviewWrap');
 const imagePreview = document.getElementById('imagePreview');
 const filmChatThread = document.getElementById('filmChatThread');
+const stopStreamBtn = document.getElementById('stopStreamBtn');
 
 function appendChatBubble(role, initialText) {
   const bubble = document.createElement('div');
@@ -391,14 +459,21 @@ function appendChatBubble(role, initialText) {
   return body;
 }
 
+stopStreamBtn.addEventListener('click', () => {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+});
+
 document.getElementById('clearFileBtn').addEventListener('click', () => {
-  attachedImageBase64 = null;
   boardFileInput.value = '';
   imagePreviewWrap.classList.add('hidden');
   fileStatus.textContent = '';
 });
 
 document.getElementById('resetChatBtn').addEventListener('click', () => {
+  if (activeAbortController) activeAbortController.abort();
   filmChatHistory = [];
   filmChatThread.innerHTML = '';
   document.getElementById('filmOutputCard').classList.add('hidden');
@@ -409,9 +484,8 @@ boardFileInput.addEventListener('change', async (e) => {
   if (!file) return;
 
   if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-    attachedImageBase64 = null;
     imagePreviewWrap.classList.add('hidden');
-    fileStatus.textContent = 'Extracting text from PDF...';
+    fileStatus.textContent = 'Parsing PDF into compressed JSON...';
     try {
       const arrayBuf = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
@@ -419,23 +493,39 @@ boardFileInput.addEventListener('change', async (e) => {
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
-        extracted += `--- Page ${i} ---\n` + content.items.map((it) => it.str).join(' ') + '\n\n';
+        extracted += content.items.map((it) => it.str).join(' ') + '\n';
       }
-      document.getElementById('draftInput').value = extracted.trim();
-      fileStatus.textContent = `Loaded ${pdf.numPages} page(s) from ${file.name}.`;
+      const compressedJson = buildCompressedDraftJSON(extracted, `PDF (${pdf.numPages} pages): ${file.name}`);
+      document.getElementById('draftInput').value = compressedJson;
+      fileStatus.textContent = `Compressed ${pdf.numPages}-page PDF into lightweight JSON (${compressedJson.length} chars) — zero lag.`;
     } catch (err) {
       fileStatus.textContent = 'Could not read PDF: ' + err.message;
     }
   } else if (file.type.startsWith('image/')) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      attachedImageBase64 = dataUrl.split(',')[1];
-      imagePreview.src = dataUrl;
+    fileStatus.textContent = 'Downscaling PNG & running fast local OCR to build lightweight JSON...';
+    try {
+      const { previewUrl, ocrCanvas } = await preprocessImageForOCR(file);
+      imagePreview.src = previewUrl;
       imagePreviewWrap.classList.remove('hidden');
-      fileStatus.textContent = `Attached ${file.name}. Tip: Add late-round picks in "Your Confirmed Picks" above so small names aren't misread.`;
-    };
-    reader.readAsDataURL(file);
+
+      if (!window.Tesseract) {
+        throw new Error('OCR library still loading — wait 2 seconds and re-select the image.');
+      }
+
+      const result = await Tesseract.recognize(ocrCanvas, 'eng', {
+        logger: (m) => {
+          if (m.status === 'recognizing text') {
+            fileStatus.textContent = `Parsing PNG to JSON: ${Math.round((m.progress || 0) * 100)}%...`;
+          }
+        },
+      });
+
+      const compressedJson = buildCompressedDraftJSON(result.data.text || '', `PNG Screenshot: ${file.name}`);
+      document.getElementById('draftInput').value = compressedJson;
+      fileStatus.textContent = `Done! Converted PNG into lightweight JSON (${compressedJson.length} chars) — no heavy image sent to Ollama.`;
+    } catch (err) {
+      fileStatus.textContent = 'PNG parse note: ' + err.message;
+    }
   }
 });
 
@@ -445,81 +535,94 @@ document.getElementById('loadSampleBtn').addEventListener('click', () => {
   const r2Pick = teams - myPick + 1;
   const pad = (n) => String(n).padStart(2, '0');
 
-  document.getElementById('draftInput').value =
-    `1.${pad(myPick - 1)} (Rival): Jahmyr Gibbs (RB)\n` +
-    `1.${pad(myPick)} (Me): Saquon Barkley (RB)\n` +
-    `2.${pad(Math.max(1, r2Pick - 1))} (Rival): Drake London (WR)\n` +
-    `2.${pad(r2Pick)} (Me): Brock Bowers (TE)\n` +
-    `3.${pad(myPick)} (Me): Jaylen Waddle (WR)\n` +
-    `4.${pad(r2Pick)} (Me): David Montgomery (RB)\n` +
-    `5.${pad(myPick)} (Me): Brian Thomas Jr. (WR)\n` +
-    `14.${pad(r2Pick)} (Me): Baker Mayfield (QB)\n` +
-    `15.${pad(myPick)} (Me): Will Lutz (K)`;
+  document.getElementById('draftInput').value = JSON.stringify(
+    {
+      platform: activePlatform,
+      leagueSize: teams,
+      scoring: document.getElementById('scoringSelect').value,
+      myPicks: [
+        `1.${pad(myPick)} Saquon Barkley (RB)`,
+        `2.${pad(r2Pick)} Brock Bowers (TE)`,
+        `3.${pad(myPick)} Jaylen Waddle (WR)`,
+        `4.${pad(r2Pick)} David Montgomery (RB)`,
+        `5.${pad(myPick)} Brian Thomas Jr. (WR)`,
+        `14.${pad(r2Pick)} Baker Mayfield (QB)`,
+        `15.${pad(myPick)} Will Lutz (K)`,
+      ],
+    },
+    null,
+    2
+  );
 });
 
-// Start initial Film Room session
 document.getElementById('analyzeDraftBtn').addEventListener('click', async () => {
   const btn = document.getElementById('analyzeDraftBtn');
   const card = document.getElementById('filmOutputCard');
   const draftText = document.getElementById('draftInput').value.trim();
   const confirmedText = myConfirmedPicks.value.trim();
 
-  if (!draftText && !attachedImageBase64 && !confirmedText) {
+  if (!draftText && !confirmedText) {
     card.classList.remove('hidden');
     filmChatThread.innerHTML = '';
-    appendChatBubble('assistant', 'Paste a draft log, enter your confirmed picks, or attach a PNG/PDF draft board first.');
+    appendChatBubble('assistant', 'Attach a PNG/PDF draft board or enter your picks first.');
     return;
   }
+
+  if (activeAbortController) activeAbortController.abort();
+  activeAbortController = new AbortController();
 
   const lens = document.getElementById('lensSelect').value;
   const lensInstruction =
     lens === 'retrospective'
-      ? `Perspective: DECEMBER 2026 END-OF-SEASON RETROSPECTIVE. Evaluate picks based on actual 2026 NFL outcomes, breakout hits, busts, injuries, and waiver/free-agent status—NOT pre-draft August hype. End with "Offseason / Keeper Takeaways" instead of Pre-Week 1 advice.`
-      : `Perspective: PRE-WEEK 1 DRAFT GRADE. Evaluate value vs. ADP, roster construction, and top 2 pre-Week 1 priorities.`;
+      ? `Perspective: DECEMBER 2026 END-OF-SEASON RETROSPECTIVE. Judge picks by actual 2026 NFL season performance, injuries, and waiver/free-agent status—NOT pre-draft August hype.`
+      : `Perspective: PRE-WEEK 1 DRAFT GRADE. Evaluate value vs. ADP and top 2 pre-Week 1 priorities.`;
 
   btn.disabled = true;
-  btn.textContent = 'Streaming Film Room...';
+  btn.textContent = 'Streaming...';
+  stopStreamBtn.classList.remove('hidden');
   card.classList.remove('hidden');
   filmChatThread.innerHTML = '';
 
-  const liveContext = buildLiveNflContext(`${draftText} ${confirmedText} ${rosterInput.value}`);
+  const liveContext = buildLiveNflContext(`${draftText} ${confirmedText}`);
   const userContent =
     `${liveContext}\n\n` +
-    (draftText ? `Draft Log:\n${draftText}\n\n` : '') +
-    `Analyze my draft and be ready for follow-up corrections and clarifications.`;
-
-  const initialUserMsg = { role: 'user', content: userContent };
-  if (attachedImageBase64) initialUserMsg.images = [attachedImageBase64];
+    (draftText ? `Compressed Draft JSON:\n${draftText}\n\n` : '') +
+    `Give a crisp, high-signal Film Room breakdown.`;
 
   filmChatHistory = [
     {
       role: 'system',
       content:
-        `You are the Fantasy Fan Film Room coach (${activePlatform} 2026)—an interactive, conversational fantasy analyst. ` +
-        `${lensInstruction} ` +
-        `Structure your initial review cleanly with: **Overall Grade & Roster Identity**, **Best Steals**, **Reaches / Busts**, **Key Snipe & Counterfactual**, and **Top 2 Next Moves**. ` +
-        `If the user corrects a player name, round, or real-world 2026 outcome in follow-up messages, immediately accept their ground truth and revise your evaluation.`,
+        `You are the Fantasy Fan Film Room coach (${activePlatform} 2026). ${lensInstruction} ` +
+        `Structure cleanly with: **Overall Grade & Roster Identity**, **Best Steals**, **Reaches / Busts**, **Key Snipe & Counterfactual**, and **Top 2 Takeaways**. ` +
+        `Keep it tight (under 350 words). When the user corrects a pick or 2026 outcome in follow-ups, accept it immediately and update your analysis.`,
     },
-    initialUserMsg,
+    { role: 'user', content: userContent },
   ];
 
-  const assistantBody = appendChatBubble('assistant', 'Reviewing your draft board...');
+  const assistantBody = appendChatBubble('assistant', 'Analyzing compressed draft JSON...');
 
   try {
-    const reply = await streamOllamaChat(filmChatHistory, (liveText) => {
-      assistantBody.textContent = liveText;
-      filmChatThread.scrollTop = filmChatThread.scrollHeight;
-    });
+    const reply = await streamOllamaChat(
+      filmChatHistory,
+      (liveText) => {
+        assistantBody.textContent = liveText;
+        filmChatThread.scrollTop = filmChatThread.scrollHeight;
+      },
+      activeAbortController.signal
+    );
     filmChatHistory.push({ role: 'assistant', content: reply });
   } catch (err) {
-    assistantBody.textContent = `Error: ${err.message}`;
+    assistantBody.textContent =
+      err.name === 'AbortError' ? 'Generation stopped.' : `Error: ${err.message}`;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Run AI Film Room';
+    stopStreamBtn.classList.add('hidden');
+    activeAbortController = null;
   }
 });
 
-// Send follow-up clarification / correction in the same Film Room thread
 async function sendFollowup() {
   const input = document.getElementById('followupInput');
   const sendBtn = document.getElementById('sendFollowupBtn');
@@ -531,30 +634,40 @@ async function sendFollowup() {
     return;
   }
 
+  if (activeAbortController) activeAbortController.abort();
+  activeAbortController = new AbortController();
+
   input.value = '';
   sendBtn.disabled = true;
   sendBtn.textContent = 'Replying...';
+  stopStreamBtn.classList.remove('hidden');
 
   appendChatBubble('user', text);
-  const assistantBody = appendChatBubble('assistant', 'Updating analysis with your clarification...');
+  const assistantBody = appendChatBubble('assistant', 'Updating...');
 
-  const extraContext = buildLiveNflContext(text);
   filmChatHistory.push({
     role: 'user',
-    content: `${text}\n\n[Live Context Check]\n${extraContext}`,
+    content: `${text}\n\n[Confirmed Picks: ${myConfirmedPicks.value.trim() || 'None'}]`,
   });
 
   try {
-    const reply = await streamOllamaChat(filmChatHistory, (liveText) => {
-      assistantBody.textContent = liveText;
-      filmChatThread.scrollTop = filmChatThread.scrollHeight;
-    });
+    const reply = await streamOllamaChat(
+      filmChatHistory,
+      (liveText) => {
+        assistantBody.textContent = liveText;
+        filmChatThread.scrollTop = filmChatThread.scrollHeight;
+      },
+      activeAbortController.signal
+    );
     filmChatHistory.push({ role: 'assistant', content: reply });
   } catch (err) {
-    assistantBody.textContent = `Error: ${err.message}`;
+    assistantBody.textContent =
+      err.name === 'AbortError' ? 'Reply stopped.' : `Error: ${err.message}`;
   } finally {
     sendBtn.disabled = false;
     sendBtn.textContent = 'Send Reply';
+    stopStreamBtn.classList.add('hidden');
+    activeAbortController = null;
   }
 }
 
