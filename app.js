@@ -11,6 +11,7 @@ let cachedTrending = [];
 let cachedPlayersMap = {};
 let attachedImageBase64 = null;
 let activePlatform = localStorage.getItem('ff_platform') || 'ESPN';
+let filmChatHistory = [];
 
 // Platform Switcher (ESPN vs. Sleeper)
 const platBtns = document.querySelectorAll('.plat-btn');
@@ -39,13 +40,21 @@ platBtns.forEach((btn) => {
 });
 applyPlatformUI();
 
-// Persist Commissioner Rules & League ID
+// Persist inputs locally
 const customRulesInput = document.getElementById('customRulesInput');
 const leagueIdInput = document.getElementById('leagueIdInput');
+const myConfirmedPicks = document.getElementById('myConfirmedPicks');
+const rosterInput = document.getElementById('rosterInput');
+const filterToggle = document.getElementById('filterToggle');
+
 customRulesInput.value = localStorage.getItem('ff_custom_rules') || '';
 leagueIdInput.value = localStorage.getItem('ff_league_id') || '';
+myConfirmedPicks.value = localStorage.getItem('ff_confirmed_picks') || '';
+rosterInput.value = localStorage.getItem('ff_roster') || '';
+
 customRulesInput.addEventListener('input', () => localStorage.setItem('ff_custom_rules', customRulesInput.value));
 leagueIdInput.addEventListener('input', () => localStorage.setItem('ff_league_id', leagueIdInput.value));
+myConfirmedPicks.addEventListener('input', () => localStorage.setItem('ff_confirmed_picks', myConfirmedPicks.value));
 
 // Tab switching
 document.querySelectorAll('.tab').forEach((btn) => {
@@ -57,10 +66,6 @@ document.querySelectorAll('.tab').forEach((btn) => {
 });
 
 // Roster / Watchlist live filter & highlight
-const rosterInput = document.getElementById('rosterInput');
-const filterToggle = document.getElementById('filterToggle');
-rosterInput.value = localStorage.getItem('ff_roster') || '';
-
 function getWatchTerms() {
   return rosterInput.value
     .split(',')
@@ -74,7 +79,7 @@ rosterInput.addEventListener('input', () => {
 });
 filterToggle.addEventListener('change', renderWire);
 
-// Import League Settings & Commissioner Rules (ESPN or Sleeper)
+// Import League Settings & Commissioner Rules
 document.getElementById('fetchLeagueBtn').addEventListener('click', async () => {
   const id = leagueIdInput.value.trim();
   const statusEl = document.getElementById('leagueSyncStatus');
@@ -133,26 +138,20 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
   }
 });
 
-// Streaming Ollama helper
-async function streamOllama(systemPrompt, userPrompt, onChunk, imageBase64 = null) {
+// Multi-turn streaming Ollama helper (accepts full messages[] history)
+async function streamOllamaChat(messages, onChunk) {
   const model = document.getElementById('modelSelect').value || 'gemma3:4b';
-  const userMsg = { role: 'user', content: userPrompt };
-  if (imageBase64) userMsg.images = [imageBase64];
-
   const res = await fetch(OLLAMA_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model,
       stream: true,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        userMsg,
-      ],
+      messages,
     }),
   });
 
-  if (!res.ok) throw new Error(`Ollama returned ${res.status} (is ${model} pulled?)`);
+  if (!res.ok) throw new Error(`Ollama returned ${res.status} (is ${model} running?)`);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -203,12 +202,11 @@ async function getPlayersMap() {
     }
   }
   localStorage.setItem('ff_players_v2_map', JSON.stringify(slim));
-  localStorage.setItem('ff_players_v2_ts', String(Date.now()));
+  localStorage.setItem('ff_players_ts', String(Date.now()));
   cachedPlayersMap = slim;
   return slim;
 }
 
-// Build live 2026 NFL + Commissioner Rules context
 function buildLiveNflContext(textToScan) {
   const lower = (textToScan || '').toLowerCase();
   const matchedFacts = [];
@@ -225,15 +223,17 @@ function buildLiveNflContext(textToScan) {
   }
 
   const rules = customRulesInput.value.trim();
+  const confirmed = myConfirmedPicks.value.trim();
   const format = `${document.getElementById('teamCountSelect').value}-Team ${document.getElementById('scoringSelect').value} (${activePlatform})`;
 
   return (
     `=== LEAGUE & COMMISSIONER RULES ===\n` +
     `Platform & Format: ${format}\n` +
     `Special Commissioner Rules:\n${rules || 'Standard rules (no custom overrides provided).'}\n` +
+    (confirmed ? `CONFIRMED USER PICKS (GROUND TRUTH — DO NOT CONTRADICT): ${confirmed}\n` : '') +
     `=== LIVE 2026 NFL GROUNDING DATA (${new Date().toLocaleDateString()}) ===\n` +
-    (matchedFacts.length ? `Verified Players:\n${matchedFacts.join('\n')}\n` : '') +
-    `RULE: Weigh every recommendation strictly by the Platform, League Size, and Special Commissioner Rules above.`
+    (matchedFacts.length ? `Verified Active NFL Players:\n${matchedFacts.join('\n')}\n` : '') +
+    `ANTI-HALLUCINATION RULE: Never guess blurry text on a draft image. If a name is unclear, rely on the Confirmed User Picks above and Verified Active NFL Players.`
   );
 }
 
@@ -331,10 +331,19 @@ function renderWire() {
         resultBox.textContent = `Checking ${activePlatform} impact & commissioner rules...`;
         try {
           const liveContext = buildLiveNflContext(`${a.headline} ${a.description || ''} ${rosterInput.value}`);
-          await streamOllama(
-            `You are Fantasy Fan (${activePlatform} 2026 co-pilot). Give read-only advice (user decides). ` +
-              `Output 3 tight bullets: 1) Impact under League Rules, 2) Actionable Move (Add/Drop/Hold/Start/Sit + handcuff), 3) Roster Fit.`,
-            `${liveContext}\n\nHeadline: ${a.headline}\nDetails: ${a.description || ''}\nUser Roster: ${rosterInput.value || 'Not provided'}`,
+          await streamOllamaChat(
+            [
+              {
+                role: 'system',
+                content:
+                  `You are Fantasy Fan (${activePlatform} 2026 co-pilot). Give read-only advice (user decides). ` +
+                  `Output 3 tight bullets: 1) Impact under League Rules, 2) Actionable Move (Add/Drop/Hold/Start/Sit + handcuff), 3) Roster Fit.`,
+              },
+              {
+                role: 'user',
+                content: `${liveContext}\n\nHeadline: ${a.headline}\nDetails: ${a.description || ''}\nUser Roster: ${rosterInput.value || 'Not provided'}`,
+              },
+            ],
             (liveText) => { resultBox.textContent = liveText; }
           );
         } catch (err) {
@@ -357,17 +366,42 @@ function renderWire() {
 
 document.getElementById('refreshBtn').addEventListener('click', loadWire);
 
-// Draft Film Room (PNG/JPG + PDF)
+// --- TAB 2: MULTI-TURN DRAFT FILM ROOM ---
+
 const boardFileInput = document.getElementById('boardFileInput');
 const fileStatus = document.getElementById('fileStatus');
 const imagePreviewWrap = document.getElementById('imagePreviewWrap');
 const imagePreview = document.getElementById('imagePreview');
+const filmChatThread = document.getElementById('filmChatThread');
+
+function appendChatBubble(role, initialText) {
+  const bubble = document.createElement('div');
+  bubble.className = `chat-msg ${role}`;
+
+  const label = document.createElement('span');
+  label.className = 'chat-role';
+  label.textContent = role === 'user' ? 'You' : 'Fantasy Fan Film Room';
+
+  const body = document.createElement('div');
+  body.textContent = initialText;
+
+  bubble.append(label, body);
+  filmChatThread.appendChild(bubble);
+  filmChatThread.scrollTop = filmChatThread.scrollHeight;
+  return body;
+}
 
 document.getElementById('clearFileBtn').addEventListener('click', () => {
   attachedImageBase64 = null;
   boardFileInput.value = '';
   imagePreviewWrap.classList.add('hidden');
   fileStatus.textContent = '';
+});
+
+document.getElementById('resetChatBtn').addEventListener('click', () => {
+  filmChatHistory = [];
+  filmChatThread.innerHTML = '';
+  document.getElementById('filmOutputCard').classList.add('hidden');
 });
 
 boardFileInput.addEventListener('change', async (e) => {
@@ -399,7 +433,7 @@ boardFileInput.addEventListener('change', async (e) => {
       attachedImageBase64 = dataUrl.split(',')[1];
       imagePreview.src = dataUrl;
       imagePreviewWrap.classList.remove('hidden');
-      fileStatus.textContent = `Attached ${file.name} for gemma3:4b Vision review.`;
+      fileStatus.textContent = `Attached ${file.name}. Tip: Add late-round picks in "Your Confirmed Picks" above so small names aren't misread.`;
     };
     reader.readAsDataURL(file);
   }
@@ -407,7 +441,7 @@ boardFileInput.addEventListener('change', async (e) => {
 
 document.getElementById('loadSampleBtn').addEventListener('click', () => {
   const teams = Number(document.getElementById('teamCountSelect').value);
-  const myPick = Math.max(2, teams - 2);
+  const myPick = Math.max(2, teams - 4);
   const r2Pick = teams - myPick + 1;
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -416,52 +450,119 @@ document.getElementById('loadSampleBtn').addEventListener('click', () => {
     `1.${pad(myPick)} (Me): Saquon Barkley (RB)\n` +
     `2.${pad(Math.max(1, r2Pick - 1))} (Rival): Drake London (WR)\n` +
     `2.${pad(r2Pick)} (Me): Brock Bowers (TE)\n` +
-    `3.${pad(myPick - 1)} (Rival): Tee Higgins (WR)\n` +
     `3.${pad(myPick)} (Me): Jaylen Waddle (WR)\n` +
     `4.${pad(r2Pick)} (Me): David Montgomery (RB)\n` +
-    `5.${pad(myPick)} (Me): Brian Thomas Jr. (WR)`;
+    `5.${pad(myPick)} (Me): Brian Thomas Jr. (WR)\n` +
+    `14.${pad(r2Pick)} (Me): Baker Mayfield (QB)\n` +
+    `15.${pad(myPick)} (Me): Will Lutz (K)`;
 });
 
+// Start initial Film Room session
 document.getElementById('analyzeDraftBtn').addEventListener('click', async () => {
   const btn = document.getElementById('analyzeDraftBtn');
   const card = document.getElementById('filmOutputCard');
-  const outEl = document.getElementById('filmOutput');
   const draftText = document.getElementById('draftInput').value.trim();
+  const confirmedText = myConfirmedPicks.value.trim();
 
-  if (!draftText && !attachedImageBase64) {
+  if (!draftText && !attachedImageBase64 && !confirmedText) {
     card.classList.remove('hidden');
-    outEl.textContent = 'Paste a draft log or attach a PNG/PDF draft board first.';
+    filmChatThread.innerHTML = '';
+    appendChatBubble('assistant', 'Paste a draft log, enter your confirmed picks, or attach a PNG/PDF draft board first.');
     return;
   }
+
+  const lens = document.getElementById('lensSelect').value;
+  const lensInstruction =
+    lens === 'retrospective'
+      ? `Perspective: DECEMBER 2026 END-OF-SEASON RETROSPECTIVE. Evaluate picks based on actual 2026 NFL outcomes, breakout hits, busts, injuries, and waiver/free-agent status—NOT pre-draft August hype. End with "Offseason / Keeper Takeaways" instead of Pre-Week 1 advice.`
+      : `Perspective: PRE-WEEK 1 DRAFT GRADE. Evaluate value vs. ADP, roster construction, and top 2 pre-Week 1 priorities.`;
 
   btn.disabled = true;
   btn.textContent = 'Streaming Film Room...';
   card.classList.remove('hidden');
-  outEl.textContent = 'Reviewing draft under your commissioner rules...';
+  filmChatThread.innerHTML = '';
+
+  const liveContext = buildLiveNflContext(`${draftText} ${confirmedText} ${rosterInput.value}`);
+  const userContent =
+    `${liveContext}\n\n` +
+    (draftText ? `Draft Log:\n${draftText}\n\n` : '') +
+    `Analyze my draft and be ready for follow-up corrections and clarifications.`;
+
+  const initialUserMsg = { role: 'user', content: userContent };
+  if (attachedImageBase64) initialUserMsg.images = [attachedImageBase64];
+
+  filmChatHistory = [
+    {
+      role: 'system',
+      content:
+        `You are the Fantasy Fan Film Room coach (${activePlatform} 2026)—an interactive, conversational fantasy analyst. ` +
+        `${lensInstruction} ` +
+        `Structure your initial review cleanly with: **Overall Grade & Roster Identity**, **Best Steals**, **Reaches / Busts**, **Key Snipe & Counterfactual**, and **Top 2 Next Moves**. ` +
+        `If the user corrects a player name, round, or real-world 2026 outcome in follow-up messages, immediately accept their ground truth and revise your evaluation.`,
+    },
+    initialUserMsg,
+  ];
+
+  const assistantBody = appendChatBubble('assistant', 'Reviewing your draft board...');
 
   try {
-    const liveContext = buildLiveNflContext(`${draftText} ${rosterInput.value}`);
-    const prompt = attachedImageBase64
-      ? `${liveContext}\n\nAnalyze the attached ${activePlatform} draft board image${draftText ? ` and notes:\n${draftText}` : '.'}`
-      : `${liveContext}\n\nDraft Log:\n${draftText}`;
-
-    await streamOllama(
-      `You are the Fantasy Fan Film Room coach (${activePlatform} 2026)—Chess.com Game Review for fantasy drafts. ` +
-        `Factor in custom commissioner scoring/lineup rules. Structure with:\n` +
-        `- **Overall Grade & Roster Identity**\n` +
-        `- **Best Steals (Under League Rules)**\n` +
-        `- **Reaches / Blunders**\n` +
-        `- **Key Snipe & Counterfactual**\n` +
-        `- **Top 2 Pre-Week 1 Priorities**.`,
-      prompt,
-      (liveText) => { outEl.textContent = liveText; },
-      attachedImageBase64
-    );
+    const reply = await streamOllamaChat(filmChatHistory, (liveText) => {
+      assistantBody.textContent = liveText;
+      filmChatThread.scrollTop = filmChatThread.scrollHeight;
+    });
+    filmChatHistory.push({ role: 'assistant', content: reply });
   } catch (err) {
-    outEl.textContent = `Error: ${err.message}`;
+    assistantBody.textContent = `Error: ${err.message}`;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Run AI Film Room';
+  }
+});
+
+// Send follow-up clarification / correction in the same Film Room thread
+async function sendFollowup() {
+  const input = document.getElementById('followupInput');
+  const sendBtn = document.getElementById('sendFollowupBtn');
+  const text = input.value.trim();
+  if (!text) return;
+
+  if (filmChatHistory.length === 0) {
+    appendChatBubble('assistant', 'Click "Run AI Film Room" above first to start a session.');
+    return;
+  }
+
+  input.value = '';
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Replying...';
+
+  appendChatBubble('user', text);
+  const assistantBody = appendChatBubble('assistant', 'Updating analysis with your clarification...');
+
+  const extraContext = buildLiveNflContext(text);
+  filmChatHistory.push({
+    role: 'user',
+    content: `${text}\n\n[Live Context Check]\n${extraContext}`,
+  });
+
+  try {
+    const reply = await streamOllamaChat(filmChatHistory, (liveText) => {
+      assistantBody.textContent = liveText;
+      filmChatThread.scrollTop = filmChatThread.scrollHeight;
+    });
+    filmChatHistory.push({ role: 'assistant', content: reply });
+  } catch (err) {
+    assistantBody.textContent = `Error: ${err.message}`;
+  } finally {
+    sendBtn.disabled = false;
+    sendBtn.textContent = 'Send Reply';
+  }
+}
+
+document.getElementById('sendFollowupBtn').addEventListener('click', sendFollowup);
+document.getElementById('followupInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendFollowup();
   }
 });
 

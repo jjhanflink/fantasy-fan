@@ -42,13 +42,13 @@
             Filter wire to matches only
           </label>
         </div>
-        <input id="rosterInput" type="text" placeholder="e.g. Waddle, Barkley, Bowers, Metcalf, Tucker..." />
+        <input id="rosterInput" type="text" placeholder="e.g. Saquon Barkley, Baker Mayfield, Brock Bowers, Jaylen Waddle..." />
         <small id="matchSummary" class="muted-note"></small>
       </div>
 
       <div class="card">
         <div class="row-between">
-          <h2 id="trendingTitle">Waiver Trends &amp; Hot Pickups (ESPN Context)</h2>
+          <h2 id="trendingTitle">Hot Waiver Pickups (Market Velocity · ESPN Mode)</h2>
           <small class="muted-note">Highlights players on your watchlist</small>
         </div>
         <div id="trendingList" class="chip-grid">Loading...</div>
@@ -63,10 +63,10 @@
       </div>
     </section>
 
-    <!-- TAB 2: DRAFT FILM ROOM -->
+    <!-- TAB 2: DRAFT FILM ROOM (WITH MULTI-TURN FOLLOW-UP CHAT) -->
     <section id="tab-film" class="panel">
       <div class="card">
-        <div class="grid-2">
+        <div class="grid-3">
           <div>
             <label for="teamCountSelect">League Size</label>
             <select id="teamCountSelect">
@@ -85,10 +85,17 @@
               <option value="Standard">Standard</option>
             </select>
           </div>
+          <div>
+            <label for="lensSelect">Review Perspective</label>
+            <select id="lensSelect">
+              <option value="retrospective" selected>2026 Season Retrospective (Hindsight)</option>
+              <option value="predraft">Pre-Week 1 Draft Grade</option>
+            </select>
+          </div>
         </div>
 
         <div class="upload-box">
-          <label for="boardFileInput">Attach Past Draft Board (.PNG / .JPG Screenshot or .PDF Recap)</label>
+          <label for="boardFileInput">Attach Draft Board (.PNG / .JPG Screenshot or .PDF Recap)</label>
           <input id="boardFileInput" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" />
           <div id="fileStatus" class="muted-note" style="margin-top: 6px;"></div>
           <div id="imagePreviewWrap" class="hidden" style="margin-top: 8px;">
@@ -97,18 +104,31 @@
           </div>
         </div>
 
-        <label for="draftInput" style="margin-top: 12px;">Draft Picks / Board Context (auto-filled when you attach a PDF)</label>
-        <textarea id="draftInput" rows="8" placeholder="Paste picks or attach a PNG/PDF above..."></textarea>
+        <label for="myConfirmedPicks" style="margin-top: 12px;">Your Confirmed Picks (Prevents Screenshot OCR Misreads in Late Rounds)</label>
+        <input id="myConfirmedPicks" type="text" placeholder="e.g. Barkley, Bowers, Waddle, Montgomery, BTJ, Baker Mayfield (Rd 14), Kicker (Rd 15), Jaydon Blue..." />
+
+        <label for="draftInput" style="margin-top: 12px;">Full Draft Log / Board Notes (optional if screenshot attached)</label>
+        <textarea id="draftInput" rows="6" placeholder="Paste picks or attach a PNG/PDF above..."></textarea>
 
         <div class="btn-row">
           <button id="analyzeDraftBtn" class="btn-primary">Run AI Film Room</button>
-          <button id="loadSampleBtn" class="btn-secondary">Load Sample (Matches League Size)</button>
+          <button id="loadSampleBtn" class="btn-secondary">Load Sample</button>
         </div>
       </div>
 
+      <!-- MULTI-TURN FILM ROOM CONVERSATION THREAD -->
       <div id="filmOutputCard" class="card hidden">
-        <h2>Film Room Breakdown</h2>
-        <div id="filmOutput" class="ai-box"></div>
+        <div class="row-between" style="margin-bottom: 10px;">
+          <h2 style="margin-bottom: 0;">Film Room Thread</h2>
+          <button id="resetChatBtn" class="btn-secondary" style="padding: 6px 10px; font-size: 0.8rem;">Clear Thread</button>
+        </div>
+
+        <div id="filmChatThread" class="chat-thread"></div>
+
+        <div class="followup-bar">
+          <textarea id="followupInput" rows="2" placeholder="Reply to clarify or correct the AI (e.g. 'I actually drafted Baker Mayfield in Rd 14 and a kicker in Rd 15, and BTJ was mediocre this year...')"></textarea>
+          <button id="sendFollowupBtn" class="btn-primary" style="flex: 0 0 auto;">Send Reply</button>
+        </div>
       </div>
     </section>
 
