@@ -1,6 +1,6 @@
 ﻿const OLLAMA_URL = 'http://localhost:11434/api/chat';
 const FANTASY_POSITIONS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
-const DB_REFRESH_TTL_MS = 2 * 60 * 60 * 1000; // 2-hour cache to catch mid-season trades, retirements, and IR moves
+const DB_REFRESH_TTL_MS = 2 * 60 * 60 * 1000;
 
 const NFL_TEAMS = [
   { abbr: 'ARI', name: 'Arizona Cardinals', id: 22 },
@@ -49,15 +49,16 @@ let activeSeason = String(new Date().getFullYear());
 let activePlatform = localStorage.getItem('ff_platform') || 'ESPN';
 let filmChatHistory = [];
 let activeAbortController = null;
+let lastInspectedPlayer = null;
 
-// Platform Switcher (ESPN vs. Sleeper) + Step-by-Step Guide
+// Platform Switcher
 const platBtns = document.querySelectorAll('.plat-btn');
 function applyPlatformUI() {
   platBtns.forEach((b) => b.classList.toggle('active', b.dataset.platform === activePlatform));
   document.getElementById('trendingTitle').textContent =
     activePlatform === 'ESPN'
-      ? 'Hot Waiver Pickups (Click any player for live stats · ESPN Mode)'
-      : 'Trending Waiver Adds (Click any player for live stats · Sleeper)';
+      ? 'Hot Waiver Pickups (Click any player for weekly stats & fantasy points · ESPN Mode)'
+      : 'Trending Waiver Adds (Click any player for weekly stats & fantasy points · Sleeper)';
   document.getElementById('syncCardTitle').textContent = `Connect ${activePlatform} League`;
   document.getElementById('leagueIdInput').placeholder =
     activePlatform === 'ESPN'
@@ -73,15 +74,15 @@ function applyPlatformUI() {
   if (activePlatform === 'ESPN') {
     guideTitle.textContent = 'How to Find Your ESPN League ID & Make It Readable (Step-by-Step)';
     guideSteps.innerHTML =
-      `<li><strong>On Web Browser:</strong> Open <code>fantasy.espn.com</code>, click your league, and look at the address bar URL: <code>fantasy.espn.com/football/league?leagueId=<strong>1234567</strong></code>. Copy only the numbers after <code>leagueId=</code> (stop before <code>&amp;</code>).</li>` +
+      `<li><strong>On Web Browser:</strong> Open <code>fantasy.espn.com</code>, click your league, and look at the URL: <code>fantasy.espn.com/football/league?leagueId=<strong>1234567</strong></code>. Copy only the numbers after <code>leagueId=</code>.</li>` +
       `<li><strong>On ESPN Mobile App:</strong> Open your league → tap the <strong>League</strong> tab → tap <strong>League Info</strong> to view your League ID.</li>` +
-      `<li><strong>If Auto-Import Says Private (401/403):</strong> Your commissioner has <em>Make League Viewable to Public</em> set to <strong>No</strong> (under <em>League → Settings → Basic Settings</em>). Either ask your commissioner to toggle that on (read-only—nobody can edit rosters), or simply type your scoring/lineup rules into the box below and Fantasy Fan will still apply them to every AI check.</li>`;
+      `<li><strong>If Auto-Import Says Private (401/403):</strong> Your commissioner has <em>Make League Viewable to Public</em> set to <strong>No</strong>. Ask your commissioner to toggle it on (read-only), or paste your custom rules into the box below.</li>`;
   } else {
     guideTitle.textContent = 'How to Find Your Sleeper League ID (Step-by-Step)';
     guideSteps.innerHTML =
-      `<li><strong>On Web Browser:</strong> Open <code>sleeper.com/leagues</code>, select your league, and copy the 18-digit number at the end of the URL: <code>sleeper.com/leagues/<strong>104829104829104829</strong></code>.</li>` +
-      `<li><strong>On Sleeper Mobile App:</strong> Open your league → tap the <strong>Settings gear</strong> (top right) → scroll down to <strong>General</strong> → tap <strong>Copy League ID</strong>.</li>` +
-      `<li><strong>Instant Import:</strong> Sleeper leagues are readable without cookies—paste the ID below and click <strong>Import League Rules</strong>.</li>`;
+      `<li><strong>On Web Browser:</strong> Open <code>sleeper.com/leagues</code>, select your league, and copy the 18-digit number at the end of the URL.</li>` +
+      `<li><strong>On Sleeper Mobile App:</strong> Open your league → tap the <strong>Settings gear</strong> → scroll to <strong>General</strong> → tap <strong>Copy League ID</strong>.</li>` +
+      `<li><strong>Instant Import:</strong> Paste the ID below and click <strong>Import League Rules</strong>.</li>`;
   }
 }
 platBtns.forEach((btn) => {
@@ -100,17 +101,25 @@ const myConfirmedPicks = document.getElementById('myConfirmedPicks');
 const teamNameInput = document.getElementById('teamNameInput');
 const rosterInput = document.getElementById('rosterInput');
 const filterToggle = document.getElementById('filterToggle');
+const scoringSelect = document.getElementById('scoringSelect');
 
 customRulesInput.value = localStorage.getItem('ff_custom_rules') || '';
 leagueIdInput.value = localStorage.getItem('ff_league_id') || '';
 myConfirmedPicks.value = localStorage.getItem('ff_confirmed_picks') || '';
 teamNameInput.value = localStorage.getItem('ff_team_name') || '';
 rosterInput.value = localStorage.getItem('ff_roster') || '';
+if (localStorage.getItem('ff_scoring')) scoringSelect.value = localStorage.getItem('ff_scoring');
 
 customRulesInput.addEventListener('input', () => localStorage.setItem('ff_custom_rules', customRulesInput.value));
 leagueIdInput.addEventListener('input', () => localStorage.setItem('ff_league_id', leagueIdInput.value));
 myConfirmedPicks.addEventListener('input', () => localStorage.setItem('ff_confirmed_picks', myConfirmedPicks.value));
 teamNameInput.addEventListener('input', () => localStorage.setItem('ff_team_name', teamNameInput.value));
+scoringSelect.addEventListener('change', () => {
+  localStorage.setItem('ff_scoring', scoringSelect.value);
+  if (lastInspectedPlayer && !document.getElementById('inspectorCard').classList.contains('hidden')) {
+    inspectPlayer(lastInspectedPlayer);
+  }
+});
 
 // Tab switching
 document.querySelectorAll('.tab').forEach((btn) => {
@@ -135,7 +144,6 @@ rosterInput.addEventListener('input', () => {
 });
 filterToggle.addEventListener('change', renderWire);
 
-// Detect current NFL season automatically from Sleeper state API
 async function syncNflSeason() {
   try {
     const res = await fetch('https://api.sleeper.app/v1/state/nfl');
@@ -169,7 +177,8 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
 
       document.getElementById('teamCountSelect').value = String(lg.total_rosters || 12);
       const rec = lg.scoring_settings?.rec ?? 1;
-      document.getElementById('scoringSelect').value = rec === 1 ? 'PPR' : rec === 0.5 ? 'Half-PPR' : 'Standard';
+      scoringSelect.value = rec === 1 ? 'PPR' : rec === 0.5 ? 'Half-PPR' : 'Standard';
+      localStorage.setItem('ff_scoring', scoringSelect.value);
 
       const slots = (lg.roster_positions || []).filter((p) => p !== 'BN').join(', ');
       const passTd = lg.scoring_settings?.pass_td ?? 4;
@@ -180,13 +189,13 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
         `Scoring: ${rec} PPR | Pass TD: ${passTd} pts | TE Rec Bonus: +${teBonus} pts`;
       customRulesInput.value = summary;
       localStorage.setItem('ff_custom_rules', summary);
-      statusEl.textContent = `Imported "${lg.name}" rules successfully.`;
+      statusEl.textContent = `Imported "${lg.name}" rules (synced ${scoringSelect.value} scoring across the app).`;
     } else {
       const url = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${activeSeason}/segments/0/leagues/${encodeURIComponent(id)}?view=mSettings`;
       const res = await fetch(url);
       if (!res.ok) {
         throw new Error(
-          `ESPN returned ${res.status} — this league is set to Private. Ask your commissioner to enable "Make League Viewable to Public" in ESPN Basic Settings, or paste your rules below.`
+          `ESPN returned ${res.status} — this league is Private. Ask your commissioner to toggle "Make League Viewable to Public" on, or paste rules below.`
         );
       }
       const data = await res.json();
@@ -197,7 +206,8 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
       const items = s.scoringSettings?.scoringItems || [];
       const recItem = items.find((i) => i.statId === 53);
       const recPts = recItem ? recItem.points : 0;
-      document.getElementById('scoringSelect').value = recPts >= 1 ? 'PPR' : recPts >= 0.5 ? 'Half-PPR' : 'Standard';
+      scoringSelect.value = recPts >= 1 ? 'PPR' : recPts >= 0.5 ? 'Half-PPR' : 'Standard';
+      localStorage.setItem('ff_scoring', scoringSelect.value);
 
       const passTdItem = items.find((i) => i.statId === 4);
       const summary =
@@ -206,7 +216,7 @@ document.getElementById('fetchLeagueBtn').addEventListener('click', async () => 
         `Custom Scoring Items Active: ${items.length}`;
       customRulesInput.value = summary;
       localStorage.setItem('ff_custom_rules', summary);
-      statusEl.textContent = `Imported "${s.name || id}" ESPN settings.`;
+      statusEl.textContent = `Imported "${s.name || id}" ESPN settings (synced ${scoringSelect.value} scoring).`;
     }
   } catch (err) {
     statusEl.textContent = err.message;
@@ -257,7 +267,7 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
   return fullText;
 }
 
-// Fetch & cache live NFL players (2-hour TTL to capture mid-season trades, retirements, and IR moves)
+// Fetch & cache live NFL players (2-hour TTL)
 async function getPlayersMap(forceRefresh = false) {
   const dbStatus = document.getElementById('dbStatus');
   const cachedTime = Number(localStorage.getItem('ff_players_v3_ts') || 0);
@@ -284,7 +294,6 @@ async function getPlayersMap(forceRefresh = false) {
         injury: p.injury_status || 'Healthy',
         depth: p.depth_chart_order ? `#${p.depth_chart_order}` : '',
         exp: typeof p.years_exp === 'number' ? (p.years_exp === 0 ? 'Rookie' : `Yr ${p.years_exp + 1}`) : '',
-        age: p.age || '',
       };
     }
   }
@@ -298,53 +307,197 @@ async function getPlayersMap(forceRefresh = false) {
 
 document.getElementById('refreshDbBtn').addEventListener('click', () => getPlayersMap(true));
 
-// --- INTERACTIVE PLAYER & TEAM STATS INSPECTOR (ESPN + SLEEPER LIVE DATA) ---
+// --- INTERACTIVE PLAYER & TEAM WEEKLY GAMELOG + FANTASY POINTS CALCULATOR ---
 
 const inspectorCard = document.getElementById('inspectorCard');
 const inspectorTitle = document.getElementById('inspectorTitle');
 const inspectorBody = document.getElementById('inspectorBody');
 document.getElementById('closeInspectorBtn').addEventListener('click', () => inspectorCard.classList.add('hidden'));
 
+// Resolve missing ESPN Athlete IDs dynamically via ESPN public search API
+async function resolveEspnAthleteId(playerObj) {
+  if (playerObj.espnId) return playerObj.espnId;
+  try {
+    const q = encodeURIComponent(playerObj.name);
+    const res = await fetch(`https://site.web.api.espn.com/apis/common/v3/search?query=${q}&limit=5&mode=prefix`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const items = data.items || [];
+    const hit = items.find(
+      (it) =>
+        it.type === 'player' &&
+        (it.league === 'nfl' || (it.sport || '').toLowerCase() === 'football')
+    );
+    if (hit && hit.id) {
+      playerObj.espnId = hit.id;
+      return hit.id;
+    }
+  } catch (_) {}
+  return null;
+}
+
+// Compute exact Fantasy Points from ESPN gamelog stat columns under PPR / Half-PPR / Standard
+function computeFantasyPoints(statMap, format) {
+  const recMult = format === 'PPR' ? 1.0 : format === 'Half-PPR' ? 0.5 : 0.0;
+  const num = (k) => parseFloat(statMap[k] || '0') || 0;
+
+  // Standard ESPN NFL gamelog abbreviations
+  const passYds = num('YDS_PASS') || num('PYDS');
+  const passTd = num('TD_PASS') || num('PTD');
+  const passInt = num('INT');
+  const rushYds = num('YDS_RUSH') || num('RYDS');
+  const rushTd = num('TD_RUSH') || num('RTD');
+  const rec = num('REC');
+  const recYds = num('YDS_REC') || num('RECYDS');
+  const recTd = num('TD_REC') || num('RECTD');
+  const fumLost = num('LST') || num('FUML');
+  const fgMade = num('FGM');
+  const xpMade = num('XPM');
+
+  const pts =
+    passYds * 0.04 +
+    passTd * 4 -
+    passInt * 2 +
+    rushYds * 0.1 +
+    rushTd * 6 +
+    rec * recMult +
+    recYds * 0.1 +
+    recTd * 6 -
+    fumLost * 2 +
+    fgMade * 3 +
+    xpMade * 1;
+
+  return Math.round(pts * 10) / 10;
+}
+
 async function inspectPlayer(playerObj) {
+  lastInspectedPlayer = playerObj;
+  const currentFormat = scoringSelect.value || 'PPR';
   inspectorCard.classList.remove('hidden');
   inspectorTitle.textContent = `${playerObj.name} · ${playerObj.pos} (${playerObj.team})`;
-  inspectorBody.innerHTML = `<span class="muted-note">Loading live ${activeSeason} ESPN stats &amp; status...</span>`;
+  inspectorBody.innerHTML = `<span class="muted-note">Fetching ${activeSeason} week-by-week game logs &amp; calculating ${currentFormat} fantasy points...</span>`;
   inspectorCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
   const trendMatch = cachedTrending.find((t) => t.name.toLowerCase() === playerObj.name.toLowerCase());
   const addVelocity = trendMatch ? `+${trendMatch.count.toLocaleString()} (24h)` : 'Standard';
 
-  let espnStatsHtml = '';
-  if (playerObj.espnId) {
+  let gamelogHtml = '';
+  let seasonTotalPts = 0;
+  let gamesPlayed = 0;
+
+  const espnId = await resolveEspnAthleteId(playerObj);
+  if (espnId) {
     try {
       const res = await fetch(
-        `https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/${playerObj.espnId}/overview`
+        `https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/${espnId}/gamelog?season=${activeSeason}`
       );
       if (res.ok) {
         const data = await res.json();
-        const statsObj = data.statistics || {};
-        const labels = statsObj.labels || [];
-        const splits = statsObj.splits || [];
-        const regSeason = splits.find((s) => (s.displayName || '').toLowerCase().includes('regular')) || splits[0];
-        if (regSeason && Array.isArray(regSeason.stats) && labels.length > 0) {
-          const pills = labels.slice(0, 6).map((lbl, idx) => {
-            const val = regSeason.stats[idx] ?? '-';
-            return `<div class="stat-pill"><span class="stat-label">${lbl}</span><span class="stat-val">${val}</span></div>`;
+        const eventsMap = data.events || {};
+        const names = data.names || [];
+        const labels = data.labels || [];
+        const seasonTypes = data.seasonTypes || [];
+        const regSeason =
+          seasonTypes.find((st) => (st.displayName || '').toLowerCase().includes('regular')) || seasonTypes[0];
+
+        const weekRows = [];
+        if (regSeason && Array.isArray(regSeason.categories)) {
+          // Track category prefixes (passing vs rushing vs receiving) so YDS/TD map cleanly
+          const colMeta = [];
+          regSeason.categories.forEach((cat) => {
+            const catTag = (cat.name || '').toUpperCase().slice(0, 4); // PASS, RUSH, RECE, KICK
+            const count = cat.count || 0;
+            for (let i = 0; i < count; i++) {
+              const idx = colMeta.length;
+              const rawName = (names[idx] || labels[idx] || '').toUpperCase();
+              const label = labels[idx] || names[idx] || '';
+              let key = rawName;
+              if (rawName === 'YDS' || rawName === 'TD') key = `${rawName}_${catTag}`;
+              colMeta.push({ key, label, catTag });
+            }
           });
-          espnStatsHtml = `<div class="inspector-grid">${pills.join('')}</div>`;
+
+          const allGameEntries = [];
+          regSeason.categories.forEach((cat) => {
+            (cat.events || []).forEach((ev) => {
+              if (!allGameEntries.find((g) => g.eventId === ev.eventId)) {
+                allGameEntries.push(ev);
+              }
+            });
+          });
+
+          allGameEntries.forEach((ev) => {
+            const meta = eventsMap[ev.eventId] || {};
+            const wk = meta.week ? `Wk ${meta.week}` : '-';
+            const opp = meta.opponent?.abbreviation
+              ? `${meta.atVs || 'vs'} ${meta.opponent.abbreviation}`
+              : meta.shortName || '-';
+            const resScore = meta.gameResult ? `${meta.gameResult} ${meta.score || ''}` : '';
+
+            const statMap = {};
+            const statLineParts = [];
+            (ev.stats || []).forEach((val, idx) => {
+              const m = colMeta[idx];
+              if (!m) return;
+              statMap[m.key] = val;
+              if (['CMP', 'ATT', 'CAR', 'REC', 'TGTS', 'YDS', 'TD', 'INT', 'FGM', 'XPM'].includes(m.label.toUpperCase())) {
+                statLineParts.push(`${val} ${m.label}`);
+              }
+            });
+
+            const fpts = computeFantasyPoints(statMap, currentFormat);
+            seasonTotalPts += fpts;
+            gamesPlayed++;
+
+            weekRows.push(
+              `<tr>` +
+              `<td><strong>${wk}</strong></td>` +
+              `<td>${opp} <span class="muted-note" style="display:inline;">${resScore}</span></td>` +
+              `<td class="fpts-cell">${fpts.toFixed(1)}</td>` +
+              `<td>${statLineParts.slice(0, 7).join(' · ') || 'Active'}</td>` +
+              `</tr>`
+            );
+          });
+        }
+
+        if (weekRows.length > 0) {
+          gamelogHtml =
+            `<div class="gamelog-wrap">` +
+            `<table class="gamelog-table">` +
+            `<thead><tr><th>Week</th><th>Matchup</th><th>${currentFormat} Pts</th><th>Weekly Box Score Breakdown</th></tr></thead>` +
+            `<tbody>${weekRows.join('')}</tbody>` +
+            `</table></div>`;
         }
       }
     } catch (_) {}
   }
 
+  const ppg = gamesPlayed > 0 ? (seasonTotalPts / gamesPlayed).toFixed(1) : '-';
+
   inspectorBody.innerHTML =
+    `<div class="row-between" style="margin-bottom: 8px;">` +
+    `<small class="muted-note">Scoring synced with League Rules (switch format to recalculate weekly points):</small>` +
+    `<div class="platform-switch">` +
+    `  <button type="button" class="plat-btn${currentFormat === 'PPR' ? ' active' : ''}" data-fmt="PPR">Full PPR</button>` +
+    `  <button type="button" class="plat-btn${currentFormat === 'Half-PPR' ? ' active' : ''}" data-fmt="Half-PPR">Half-PPR</button>` +
+    `  <button type="button" class="plat-btn${currentFormat === 'Standard' ? ' active' : ''}" data-fmt="Standard">Standard</button>` +
+    `</div>` +
+    `</div>` +
     `<div class="inspector-grid">` +
-    `<div class="stat-pill"><span class="stat-label">Current NFL Team</span><span class="stat-val">${playerObj.team}</span></div>` +
-    `<div class="stat-pill"><span class="stat-label">Health / Status</span><span class="stat-val">${playerObj.injury}</span></div>` +
-    `<div class="stat-pill"><span class="stat-label">Depth / Exp</span><span class="stat-val">${playerObj.depth || 'Active'} · ${playerObj.exp || '-'}</span></div>` +
+    `<div class="stat-pill"><span class="stat-label">${activeSeason} Total (${currentFormat})</span><span class="stat-val" style="color:#22c55e;">${gamesPlayed > 0 ? seasonTotalPts.toFixed(1) + ' pts' : '0.0 pts'}</span></div>` +
+    `<div class="stat-pill"><span class="stat-label">Points Per Game</span><span class="stat-val">${ppg} PPG (${gamesPlayed} GP)</span></div>` +
+    `<div class="stat-pill"><span class="stat-label">Team &amp; Health</span><span class="stat-val">${playerObj.team} · ${playerObj.injury}</span></div>` +
     `<div class="stat-pill"><span class="stat-label">Waiver Velocity</span><span class="stat-val">${addVelocity}</span></div>` +
     `</div>` +
-    (espnStatsHtml || `<p class="muted-note" style="margin-top: 8px;">Live ${activeSeason} team/injury status verified. (Box-score split unavailable for this position/ID.)</p>`);
+    (gamelogHtml || `<p class="muted-note" style="margin-top: 10px;">No ${activeSeason} regular-season game log entries posted yet for ${playerObj.name} (${playerObj.team} · ${playerObj.injury}).</p>`);
+
+  inspectorBody.querySelectorAll('[data-fmt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scoringSelect.value = btn.dataset.fmt;
+      localStorage.setItem('ff_scoring', btn.dataset.fmt);
+      inspectPlayer(playerObj);
+    });
+  });
 }
 
 async function inspectNflTeam(teamMeta) {
@@ -404,7 +557,7 @@ function appendInteractiveHeadline(container, text) {
     if (match) {
       const span = document.createElement('span');
       span.className = 'entity-link';
-      span.title = `Click for ${match.label} stats & status`;
+      span.title = `Click for ${match.label} weekly stats & fantasy points`;
       span.textContent = part;
       span.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -445,24 +598,29 @@ function extractVerifiedPlayers(rawText) {
   return matches;
 }
 
-// Post-response Hallucination Scanner
+// Clean Player-Only Fact-Check Scanner (ignores bold headings and prose prepositions)
 function verifyAiResponseNames(aiText) {
   if (Object.keys(cachedPlayersMap).length === 0) return null;
   const knownLower = new Set(Object.values(cachedPlayersMap).map((p) => p.name.toLowerCase()));
-  const ignorePhrases = new Set([
-    'Overall Grade', 'Roster Identity', 'Best Steals', 'Key Snipe', 'Top Takeaways',
-    'Fantasy Fan', 'Film Room', 'Steady Wins', 'Pre-Week', 'Season Retrospective',
-    'Super Bowl', 'Pro Bowl', 'Draft Board', 'League Size', 'Running Back',
-    'Wide Receiver', 'Tight End', 'Quarterback', 'Waiver Wire', 'Red Zone',
-    'League Context', 'Next Moves', 'Clarifying Questions',
+
+  // Strip bold markdown headings (**...**) so section titles are never mistaken for player names
+  const proseOnly = aiText.replace(/\*\*[^*\n]+\*\*/g, ' ');
+
+  const stopFirstWords = new Set([
+    'With', 'For', 'The', 'This', 'That', 'Assuming', 'Drafting', 'Picking', 'Targeting',
+    'Overall', 'Roster', 'Positional', 'Immediate', 'Clarifying', 'Injured', 'Super',
+    'Pro', 'League', 'Running', 'Wide', 'Tight', 'Quarterback', 'Waiver', 'Red',
+    'Fantasy', 'Film', 'Steady', 'Pre', 'Season', 'Based', 'Given', 'Once', 'Before',
+    'After', 'However', 'Address', 'Secure', 'Thank', 'Thanks', 'Your', 'My',
   ]);
 
   const regex = /\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}(?:\s+(?:Jr\.|Sr\.|II|III))?)\b/g;
   const unverified = new Set();
   let match;
-  while ((match = regex.exec(aiText)) !== null) {
+  while ((match = regex.exec(proseOnly)) !== null) {
     const candidate = match[1].trim();
-    if (ignorePhrases.has(candidate)) continue;
+    const firstWord = candidate.split(/\s+/)[0];
+    if (stopFirstWords.has(firstWord)) continue;
     const normalized = candidate.replace(/\s+(Jr\.|Sr\.|II|III)$/i, '').toLowerCase();
     if (!knownLower.has(candidate.toLowerCase()) && !knownLower.has(normalized)) {
       unverified.add(candidate);
@@ -495,7 +653,6 @@ async function preprocessImageForOCR(file) {
   });
 }
 
-// Extract word bounding boxes + flag low-confidence / smudged OCR rows instead of guessing
 function extractSpatialBoardData(tesseractData, imgWidth, myTeamName, teamCount) {
   const words = [];
   const smudgedFragments = [];
@@ -591,11 +748,10 @@ function extractSpatialBoardData(tesseractData, imgWidth, myTeamName, teamCount)
   };
 }
 
-// Build clean JSON including smudgedOrUncertainCells so AI asks instead of guessing
 function buildDynamicDraftJSON({ rawFullText, myColumnText, otherColumnsText, sourceLabel, columnDetected, smudgedCells = [] }) {
   const myTeamName = teamNameInput.value.trim() || 'My Team';
   const leagueSize = Number(document.getElementById('teamCountSelect').value);
-  const scoring = document.getElementById('scoringSelect').value;
+  const scoring = scoringSelect.value;
 
   const autoDetectedMyRoster = extractVerifiedPlayers(myColumnText);
   const manualOverrideRoster = extractVerifiedPlayers(myConfirmedPicks.value);
@@ -607,7 +763,6 @@ function buildDynamicDraftJSON({ rawFullText, myColumnText, otherColumnsText, so
   const allBoardPlayers = extractVerifiedPlayers(`${rawFullText}\n${otherColumnsText}`);
   const rivalPool = allBoardPlayers.filter((p) => !myRosterMap.has(p.name));
 
-  // Flag any non-empty OCR lines in user's column that did NOT match a verified NFL player
   const unmatchedColumnLines = (myColumnText || '')
     .split('\n')
     .map((l) => l.trim())
@@ -641,7 +796,7 @@ function buildLiveNflContext(textToScan) {
   const rules = customRulesInput.value.trim();
   const confirmed = myConfirmedPicks.value.trim();
   const myTeam = teamNameInput.value.trim() || 'My Team';
-  const format = `${document.getElementById('teamCountSelect').value}-Team ${document.getElementById('scoringSelect').value} (${activePlatform})`;
+  const format = `${document.getElementById('teamCountSelect').value}-Team ${scoringSelect.value} (${activePlatform})`;
 
   return (
     `=== LEAGUE & TEAM IDENTITY (${activeSeason} NFL SEASON) ===\n` +
@@ -653,7 +808,7 @@ function buildLiveNflContext(textToScan) {
       ? `Verified Active Players: ${verified.slice(0, 90).map((p) => `${p.name} (${p.pos}, ${p.team}, ${p.status})`).join('; ')}\n`
       : '') +
     `STRICT INTERVIEW & ANTI-HALLUCINATION RULES:\n` +
-    `1. NEVER guess or assume a smudged, unreadable, or missing cell. If smudgedOrUnverifiedCells is non-empty, if spatialColumnMatched is false, or if key positions (like QB/K/DEF or late rounds) look missing/unclear, ASK the user brief clarifying interview questions FIRST before making assumptions.\n` +
+    `1. NEVER guess or assume a smudged, unreadable, or missing cell. If smudgedOrUnverifiedCells is non-empty, if spatialColumnMatched is false, or if key positions look missing/unclear, ASK the user brief clarifying interview questions FIRST.\n` +
     `2. Grade "${myTeam}" strictly on players in myTeam.autoExtractedRoster (and User Clarifications). Treat otherTeamsDraftedPool as rival teams.\n` +
     `3. NEVER invent, recommend, or name any player not listed in Verified Active Players above.`
   );
@@ -708,7 +863,7 @@ function renderWire() {
       const isMatch = terms.some((t) => hay.includes(t));
       const chip = document.createElement('div');
       chip.className = `chip${isMatch ? ' match' : ''}`;
-      chip.title = `Click to view ${p.name} live stats & team status`;
+      chip.title = `Click to view ${p.name} weekly game logs & ${scoringSelect.value} points`;
       chip.innerHTML = `<span>${p.pos}</span> `;
       chip.appendChild(document.createTextNode(`${p.name} (${p.team}) · +${p.count.toLocaleString()}`));
       chip.addEventListener('click', () => inspectPlayer(p));
@@ -820,16 +975,24 @@ function appendChatBubble(role, initialText) {
   return { body, badge };
 }
 
-function attachVerificationBadge(badgeEl, aiText) {
+function attachVerificationBadge(badgeEl, aiText, isFollowupResolution = false) {
   const flagged = verifyAiResponseNames(aiText);
   if (!flagged) return;
+
+  // Once user answers clarifying questions in follow-up turns, clear older warnings if clean
+  if (isFollowupResolution && flagged.length === 0) {
+    document.querySelectorAll('.chat-msg .muted-note').forEach((el) => el.classList.add('hidden'));
+  }
+
   badgeEl.classList.remove('hidden');
   if (flagged.length === 0) {
     badgeEl.style.color = '#22c55e';
-    badgeEl.textContent = `✓ Live Sleeper DB Check (${activeSeason}): All player names verified active.`;
+    badgeEl.textContent = isFollowupResolution
+      ? `✓ Clarifications Applied & Verified (${activeSeason} Sleeper DB)`
+      : `✓ Live Sleeper DB Check (${activeSeason}): All player names verified active.`;
   } else {
     badgeEl.style.color = '#f59e0b';
-    badgeEl.textContent = `⚠ Fact-Check Warning: Unverified name(s) detected: ${flagged.join(', ')}`;
+    badgeEl.textContent = `⚠ Fact-Check Warning: Unverified player name(s) detected: ${flagged.join(', ')}`;
   }
 }
 
@@ -952,7 +1115,7 @@ document.getElementById('loadSampleBtn').addEventListener('click', async () => {
         season: activeSeason,
         platform: activePlatform,
         leagueSize: teams,
-        scoring: document.getElementById('scoringSelect').value,
+        scoring: scoringSelect.value,
         spatialColumnMatched: true,
         myTeam: {
           teamName: myTeam,
@@ -1029,7 +1192,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
       activeAbortController.signal
     );
     filmChatHistory.push({ role: 'assistant', content: reply });
-    attachVerificationBadge(badge, reply);
+    attachVerificationBadge(badge, reply, false);
   } catch (err) {
     assistantBody.textContent =
       err.name === 'AbortError' ? 'Generation stopped.' : `Error: ${err.message}`;
@@ -1066,7 +1229,10 @@ async function sendFollowup() {
   const extraContext = buildLiveNflContext(text);
   filmChatHistory.push({
     role: 'user',
-    content: `${text}\n\n[Live Grounding Check]\n${extraContext}`,
+    content:
+      `${text}\n\n` +
+      `[User Clarification Resolved — Accept these facts as confirmed ground truth, do NOT re-ask resolved questions, and revise your draft grade accordingly]\n` +
+      `${extraContext}`,
   });
 
   try {
@@ -1079,7 +1245,7 @@ async function sendFollowup() {
       activeAbortController.signal
     );
     filmChatHistory.push({ role: 'assistant', content: reply });
-    attachVerificationBadge(badge, reply);
+    attachVerificationBadge(badge, reply, true);
   } catch (err) {
     assistantBody.textContent =
       err.name === 'AbortError' ? 'Reply stopped.' : `Error: ${err.message}`;
