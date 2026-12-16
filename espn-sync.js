@@ -128,10 +128,19 @@ function decorateChipsWithOwnership() {
   document.querySelectorAll('#trendingList .chip').forEach((chip) => {
     if (chip.dataset.espnTagged === '1') return;
     const raw = chip.textContent || '';
-    const match = raw.match(/^[A-Z]+\s+(.+?)\s+\([A-Z]{2,3}\)/);
+    const match = raw.match(/^([A-Z]+)\s+(.+?)\s+\([A-Z]{2,3}\)/);
     if (!match) return;
-    const playerName = match[1].trim().toLowerCase();
-    const owner = taken[playerName];
+    const pos = match[1].trim();
+    const playerName = match[2].trim().toLowerCase();
+
+    let owner = taken[playerName];
+    if (!owner && pos === 'DEF') {
+      // Match "washington commanders" -> "commanders" or "commanders d/st"
+      const parts = playerName.split(/\s+/);
+      const nickname = parts[parts.length - 1];
+      owner = taken[nickname] || taken[`${nickname} d/st`];
+    }
+
     chip.dataset.espnTagged = '1';
     if (owner) {
       chip.appendChild(document.createTextNode(` · TAKEN (${owner})`));

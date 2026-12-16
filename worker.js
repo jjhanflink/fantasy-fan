@@ -79,18 +79,61 @@ export default {
           for (const entry of entries) {
             const p = entry?.playerPoolEntry?.player;
             if (p && p.fullName) {
-              takenPlayers[p.fullName.trim().toLowerCase()] = ownerName;
+              const lowerName = p.fullName.trim().toLowerCase();
+              takenPlayers[lowerName] = ownerName;
+              // Also index D/ST by nickname (e.g. "commanders d/st" -> "commanders")
+              if (lowerName.endsWith(" d/st")) {
+                takenPlayers[lowerName.replace(" d/st", "").trim()] = ownerName;
+              }
               playerNames[p.id] = p.fullName.trim();
             }
           }
         }
 
-        const recentMoves = [];
         const txList = (raw.transactions || [])
           .filter(tx => tx.status === "EXECUTED")
           .sort((a, b) => (b.processDate || b.proposedDate || 0) - (a.processDate || a.proposedDate || 0))
           .slice(0, 20);
 
+        // Collect any dropped/unrostered player IDs missing from playerNames
+        const missingIds = new Set();
+        for (const tx of txList) {
+          for (const item of (tx.items || [])) {
+            if (item.playerId && !playerNames[item.playerId]) {
+              missingIds.add(item.playerId);
+            }
+          }
+        }
+
+        // Resolve missing dropped player & D/ST names in one ESPN API call
+        if (missingIds.size > 0) {
+          try {
+            const lookupUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/players?view=players_wl`;
+            const filterHeader = JSON.stringify({
+              players: {
+                filterIds: { value: Array.from(missingIds) }
+              }
+            });
+            const lookupResp = await fetch(lookupUrl, {
+              headers: {
+                ...headers,
+                "x-fantasy-filter": filterHeader
+              }
+            });
+            if (lookupResp.ok) {
+              const playersData = await lookupResp.json();
+              for (const p of (Array.isArray(playersData) ? playersData : [])) {
+                if (p && p.id && p.fullName) {
+                  playerNames[p.id] = p.fullName.trim();
+                }
+              }
+            }
+          } catch (_) {
+            // Non-fatal: fall back to Player #ID if lookup fails
+          }
+        }
+
+        const recentMoves = [];
         for (const tx of txList) {
           const teamName = teamMap[tx.teamId] || `Team ${tx.teamId}`;
           const adds = [];
