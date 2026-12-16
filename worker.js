@@ -175,17 +175,35 @@ export default {
             .then(r => (r.ok ? r.json() : null))
             .then(faRaw => {
               const list = faRaw?.players || [];
+              const currentWeek = raw?.status?.currentMatchupPeriod || raw?.scoringPeriodId || 0;
               freeAgents = list
                 .map(entry => {
                   const p = entry?.player;
                   if (!p || !p.fullName) return null;
                   const own = p.ownership || {};
+                  const statsArr = Array.isArray(p.stats) ? p.stats : [];
+                  const pickStat = (sourceId, splitId, weekMatch) => {
+                    const hit = statsArr.find(s =>
+                      s.statSourceId === sourceId &&
+                      s.statSplitTypeId === splitId &&
+                      (weekMatch ? s.scoringPeriodId === currentWeek : true) &&
+                      typeof s.appliedTotal === "number"
+                    );
+                    return hit ? Number(hit.appliedTotal.toFixed(1)) : null;
+                  };
                   return {
+                    id: p.id,
                     name: p.fullName.trim(),
                     pos: POS_MAP[p.defaultPositionId] || "FLEX",
                     nflTeam: NFL_TEAM_MAP[p.proTeamId] || "FA",
+                    status: p.injuryStatus && p.injuryStatus !== "ACTIVE" ? p.injuryStatus : "ACTIVE",
                     pctOwned: typeof own.percentOwned === "number" ? Number(own.percentOwned.toFixed(1)) : 0,
-                    pctChange: typeof own.percentChange === "number" ? Number(own.percentChange.toFixed(1)) : 0
+                    pctChange: typeof own.percentChange === "number" ? Number(own.percentChange.toFixed(1)) : 0,
+                    seasonActual: pickStat(0, 0, false),
+                    seasonProjected: pickStat(1, 0, false),
+                    weekActual: currentWeek ? pickStat(0, 1, true) : null,
+                    weekProjected: currentWeek ? pickStat(1, 1, true) : null,
+                    week: currentWeek || null
                   };
                 })
                 .filter(Boolean);
