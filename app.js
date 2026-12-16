@@ -45,7 +45,9 @@ if (window.pdfjsLib) {
 let cachedArticles = [];
 let cachedTrending = [];
 let cachedPlayersMap = {};
+let weeklyStatsCache = {}; // { "2026_1": { playerId: { ...stats } } }
 let activeSeason = String(new Date().getFullYear());
+let currentNflWeek = 18;
 let activePlatform = localStorage.getItem('ff_platform') || 'ESPN';
 let filmChatHistory = [];
 let activeAbortController = null;
@@ -149,10 +151,13 @@ async function syncNflSeason() {
     const res = await fetch('https://api.sleeper.app/v1/state/nfl');
     if (res.ok) {
       const state = await res.json();
-      if (state.season) {
-        activeSeason = String(state.season);
-        document.getElementById('seasonBadge').textContent = `${activeSeason} SEASON · READ-ONLY CO-PILOT`;
+      if (state.season) activeSeason = String(state.season);
+      if (state.week && state.season_type === 'regular') {
+        currentNflWeek = Math.min(18, Math.max(1, Number(state.week)));
+      } else {
+        currentNflWeek = 18;
       }
+      document.getElementById('seasonBadge').textContent = `${activeSeason} SEASON · READ-ONLY CO-PILOT`;
     }
   } catch (_) {}
 }
@@ -305,69 +310,89 @@ async function getPlayersMap(forceRefresh = false) {
   return slim;
 }
 
-document.getElementById('refreshDbBtn').addEventListener('click', () => getPlayersMap(true));
+document.getElementById('refreshDbBtn').addEventListener('click', () => {
+  weeklyStatsCache = {};
+  getPlayersMap(true);
+});
 
-// --- INTERACTIVE PLAYER & TEAM WEEKLY GAMELOG + FANTASY POINTS CALCULATOR ---
+// --- SLEEPER WEEKLY BOX SCORES + FANTASY POINTS ENGINE (NO CORS FAILURES) ---
 
 const inspectorCard = document.getElementById('inspectorCard');
 const inspectorTitle = document.getElementById('inspectorTitle');
 const inspectorBody = document.getElementById('inspectorBody');
 document.getElementById('closeInspectorBtn').addEventListener('click', () => inspectorCard.classList.add('hidden'));
 
-// Resolve missing ESPN Athlete IDs dynamically via ESPN public search API
-async function resolveEspnAthleteId(playerObj) {
-  if (playerObj.espnId) return playerObj.espnId;
+// Fetch a single NFL week's stats from Sleeper (cached in memory per session)
+async function getSleeperWeekStats(season, week) {
+  const key = `${season}_${week}`;
+  if (weeklyStatsCache[key]) return weeklyStatsCache[key];
   try {
-    const q = encodeURIComponent(playerObj.name);
-    const res = await fetch(`https://site.web.api.espn.com/apis/common/v3/search?query=${q}&limit=5&mode=prefix`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const items = data.items || [];
-    const hit = items.find(
-      (it) =>
-        it.type === 'player' &&
-        (it.league === 'nfl' || (it.sport || '').toLowerCase() === 'football')
-    );
-    if (hit && hit.id) {
-      playerObj.espnId = hit.id;
-      return hit.id;
+    const res = await fetch(`https://api.sleeper.app/v1/stats/nfl/regular/${season}/${week}`);
+    if (!res.ok) {
+      weeklyStatsCache[key] = {};
+      return {};
     }
-  } catch (_) {}
-  return null;
+    const data = await res.json();
+    weeklyStatsCache[key] = data || {};
+    return weeklyStatsCache[key];
+  } catch (_) {
+    weeklyStatsCache[key] = {};
+    return {};
+  }
 }
 
-// Compute exact Fantasy Points from ESPN gamelog stat columns under PPR / Half-PPR / Standard
-function computeFantasyPoints(statMap, format) {
+// Compute exact fantasy points from Sleeper stat object under Full PPR / Half-PPR / Standard
+function calcSleeperWeekPoints(s, format) {
+  if (!s) return 0;
+  // Use Sleeper's exact precomputed points when available, or compute cleanly from raw box score
+  if (format === 'PPR' && typeof s.pts_ppr === 'number') return Math.round(s.pts_ppr * 10) / 10;
+  if (format === 'Half-PPR' && typeof s.pts_half_ppr === 'number') return Math.round(s.pts_half_ppr * 10) / 10;
+  if (format === 'Standard' && typeof s.pts_std === 'number') return Math.round(s.pts_std * 10) / 10;
+
   const recMult = format === 'PPR' ? 1.0 : format === 'Half-PPR' ? 0.5 : 0.0;
-  const num = (k) => parseFloat(statMap[k] || '0') || 0;
-
-  // Standard ESPN NFL gamelog abbreviations
-  const passYds = num('YDS_PASS') || num('PYDS');
-  const passTd = num('TD_PASS') || num('PTD');
-  const passInt = num('INT');
-  const rushYds = num('YDS_RUSH') || num('RYDS');
-  const rushTd = num('TD_RUSH') || num('RTD');
-  const rec = num('REC');
-  const recYds = num('YDS_REC') || num('RECYDS');
-  const recTd = num('TD_REC') || num('RECTD');
-  const fumLost = num('LST') || num('FUML');
-  const fgMade = num('FGM');
-  const xpMade = num('XPM');
-
   const pts =
-    passYds * 0.04 +
-    passTd * 4 -
-    passInt * 2 +
-    rushYds * 0.1 +
-    rushTd * 6 +
-    rec * recMult +
-    recYds * 0.1 +
-    recTd * 6 -
-    fumLost * 2 +
-    fgMade * 3 +
-    xpMade * 1;
-
+    (s.pass_yd || 0) * 0.04 +
+    (s.pass_td || 0) * 4 -
+    (s.pass_int || 0) * 2 +
+    (s.rush_yd || 0) * 0.1 +
+    (s.rush_td || 0) * 6 +
+    (s.rec || 0) * recMult +
+    (s.rec_yd || 0) * 0.1 +
+    (s.rec_td || 0) * 6 -
+    (s.fum_lost || 0) * 2 +
+    (s.fgm || 0) * 3 +
+    (s.xpm || 0) * 1;
   return Math.round(pts * 10) / 10;
+}
+
+// Format readable weekly box-score summary string
+function formatSleeperStatLine(s, pos) {
+  if (!s) return 'DNP / Bye';
+  const parts = [];
+  if (pos === 'QB' || s.pass_att) {
+    if (s.pass_cmp || s.pass_att) parts.push(`${s.pass_cmp || 0}/${s.pass_att || 0} CMP`);
+    if (s.pass_yd) parts.push(`${s.pass_yd} PASS YDS`);
+    if (s.pass_td) parts.push(`${s.pass_td} PASS TD`);
+    if (s.pass_int) parts.push(`${s.pass_int} INT`);
+  }
+  if (s.rush_att || s.rush_yd || s.rush_td) {
+    parts.push(`${s.rush_att || 0} CAR, ${s.rush_yd || 0} RUSH YDS${s.rush_td ? `, ${s.rush_td} TD` : ''}`);
+  }
+  if (s.rec || s.rec_tgt || s.rec_yd || s.rec_td) {
+    parts.push(`${s.rec || 0}/${s.rec_tgt || s.rec || 0} REC, ${s.rec_yd || 0} REC YDS${s.rec_td ? `, ${s.rec_td} TD` : ''}`);
+  }
+  if (pos === 'K' || s.fgm || s.xpm) {
+    parts.push(`${s.fgm || 0}/${s.fga || s.fgm || 0} FG, ${s.xpm || 0}/${s.xpa || s.xpm || 0} XP`);
+  }
+  if (pos === 'DEF') {
+    if (s.sack) parts.push(`${s.sack} SACK`);
+    if (s.int) parts.push(`${s.int} INT`);
+    if (s.fum_rec) parts.push(`${s.fum_rec} FR`);
+    if (s.def_td) parts.push(`${s.def_td} TD`);
+    if (typeof s.pts_allow === 'number') parts.push(`${s.pts_allow} PA`);
+  }
+  if (s.fum_lost) parts.push(`${s.fum_lost} FUM`);
+  return parts.length > 0 ? parts.join(' · ') : 'Active (0 touches)';
 }
 
 async function inspectPlayer(playerObj) {
@@ -375,108 +400,76 @@ async function inspectPlayer(playerObj) {
   const currentFormat = scoringSelect.value || 'PPR';
   inspectorCard.classList.remove('hidden');
   inspectorTitle.textContent = `${playerObj.name} · ${playerObj.pos} (${playerObj.team})`;
-  inspectorBody.innerHTML = `<span class="muted-note">Fetching ${activeSeason} week-by-week game logs &amp; calculating ${currentFormat} fantasy points...</span>`;
+  inspectorBody.innerHTML = `<span class="muted-note">Loading ${activeSeason} week-by-week box scores &amp; ${currentFormat} fantasy points...</span>`;
   inspectorCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  // Resolve Sleeper player ID if missing
+  let playerId = playerObj.id;
+  if (!playerId) {
+    const found = Object.values(cachedPlayersMap).find(
+      (p) => p.name.toLowerCase() === playerObj.name.toLowerCase()
+    );
+    if (found) {
+      playerId = found.id;
+      playerObj = { ...found, ...playerObj, id: found.id };
+    }
+  }
 
   const trendMatch = cachedTrending.find((t) => t.name.toLowerCase() === playerObj.name.toLowerCase());
   const addVelocity = trendMatch ? `+${trendMatch.count.toLocaleString()} (24h)` : 'Standard';
 
-  let gamelogHtml = '';
+  const maxWeek = Math.min(18, Math.max(1, currentNflWeek));
+  const weekNumbers = Array.from({ length: maxWeek }, (_, i) => i + 1);
+
+  // Fetch all regular-season weeks in parallel from Sleeper
+  const allWeeksData = await Promise.all(
+    weekNumbers.map((wk) => getSleeperWeekStats(activeSeason, wk))
+  );
+
   let seasonTotalPts = 0;
   let gamesPlayed = 0;
+  const weekRows = [];
 
-  const espnId = await resolveEspnAthleteId(playerObj);
-  if (espnId) {
-    try {
-      const res = await fetch(
-        `https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/${espnId}/gamelog?season=${activeSeason}`
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const eventsMap = data.events || {};
-        const names = data.names || [];
-        const labels = data.labels || [];
-        const seasonTypes = data.seasonTypes || [];
-        const regSeason =
-          seasonTypes.find((st) => (st.displayName || '').toLowerCase().includes('regular')) || seasonTypes[0];
+  allWeeksData.forEach((weekMap, idx) => {
+    const wk = idx + 1;
+    const statObj = playerId ? weekMap[playerId] : null;
+    if (!statObj) return;
 
-        const weekRows = [];
-        if (regSeason && Array.isArray(regSeason.categories)) {
-          // Track category prefixes (passing vs rushing vs receiving) so YDS/TD map cleanly
-          const colMeta = [];
-          regSeason.categories.forEach((cat) => {
-            const catTag = (cat.name || '').toUpperCase().slice(0, 4); // PASS, RUSH, RECE, KICK
-            const count = cat.count || 0;
-            for (let i = 0; i < count; i++) {
-              const idx = colMeta.length;
-              const rawName = (names[idx] || labels[idx] || '').toUpperCase();
-              const label = labels[idx] || names[idx] || '';
-              let key = rawName;
-              if (rawName === 'YDS' || rawName === 'TD') key = `${rawName}_${catTag}`;
-              colMeta.push({ key, label, catTag });
-            }
-          });
+    // Check if player actually suited up / recorded a stat line
+    const played =
+      (statObj.gp && statObj.gp > 0) ||
+      (statObj.gms_active && statObj.gms_active > 0) ||
+      Object.keys(statObj).length > 0;
 
-          const allGameEntries = [];
-          regSeason.categories.forEach((cat) => {
-            (cat.events || []).forEach((ev) => {
-              if (!allGameEntries.find((g) => g.eventId === ev.eventId)) {
-                allGameEntries.push(ev);
-              }
-            });
-          });
+    if (!played) return;
 
-          allGameEntries.forEach((ev) => {
-            const meta = eventsMap[ev.eventId] || {};
-            const wk = meta.week ? `Wk ${meta.week}` : '-';
-            const opp = meta.opponent?.abbreviation
-              ? `${meta.atVs || 'vs'} ${meta.opponent.abbreviation}`
-              : meta.shortName || '-';
-            const resScore = meta.gameResult ? `${meta.gameResult} ${meta.score || ''}` : '';
+    const fpts = calcSleeperWeekPoints(statObj, currentFormat);
+    const lineSummary = formatSleeperStatLine(statObj, playerObj.pos);
+    seasonTotalPts += fpts;
+    gamesPlayed++;
 
-            const statMap = {};
-            const statLineParts = [];
-            (ev.stats || []).forEach((val, idx) => {
-              const m = colMeta[idx];
-              if (!m) return;
-              statMap[m.key] = val;
-              if (['CMP', 'ATT', 'CAR', 'REC', 'TGTS', 'YDS', 'TD', 'INT', 'FGM', 'XPM'].includes(m.label.toUpperCase())) {
-                statLineParts.push(`${val} ${m.label}`);
-              }
-            });
+    weekRows.push(
+      `<tr>` +
+      `<td><strong>Week ${wk}</strong></td>` +
+      `<td class="fpts-cell">${fpts.toFixed(1)}</td>` +
+      `<td>${lineSummary}</td>` +
+      `</tr>`
+    );
+  });
 
-            const fpts = computeFantasyPoints(statMap, currentFormat);
-            seasonTotalPts += fpts;
-            gamesPlayed++;
-
-            weekRows.push(
-              `<tr>` +
-              `<td><strong>${wk}</strong></td>` +
-              `<td>${opp} <span class="muted-note" style="display:inline;">${resScore}</span></td>` +
-              `<td class="fpts-cell">${fpts.toFixed(1)}</td>` +
-              `<td>${statLineParts.slice(0, 7).join(' · ') || 'Active'}</td>` +
-              `</tr>`
-            );
-          });
-        }
-
-        if (weekRows.length > 0) {
-          gamelogHtml =
-            `<div class="gamelog-wrap">` +
-            `<table class="gamelog-table">` +
-            `<thead><tr><th>Week</th><th>Matchup</th><th>${currentFormat} Pts</th><th>Weekly Box Score Breakdown</th></tr></thead>` +
-            `<tbody>${weekRows.join('')}</tbody>` +
-            `</table></div>`;
-        }
-      }
-    } catch (_) {}
-  }
-
-  const ppg = gamesPlayed > 0 ? (seasonTotalPts / gamesPlayed).toFixed(1) : '-';
+  const ppg = gamesPlayed > 0 ? (seasonTotalPts / gamesPlayed).toFixed(1) : '0.0';
+  const gamelogHtml =
+    weekRows.length > 0
+      ? `<div class="gamelog-wrap">` +
+        `<table class="gamelog-table">` +
+        `<thead><tr><th>Week</th><th>${currentFormat} Pts</th><th>Weekly Box Score Breakdown</th></tr></thead>` +
+        `<tbody>${weekRows.join('')}</tbody>` +
+        `</table></div>`
+      : `<p class="muted-note" style="margin-top: 10px;">0 regular-season game stats recorded yet for ${playerObj.name} in ${activeSeason} (${playerObj.team} · ${playerObj.injury}).</p>`;
 
   inspectorBody.innerHTML =
     `<div class="row-between" style="margin-bottom: 8px;">` +
-    `<small class="muted-note">Scoring synced with League Rules (switch format to recalculate weekly points):</small>` +
+    `<small class="muted-note">Synced with League Rules (click format to recalculate every week):</small>` +
     `<div class="platform-switch">` +
     `  <button type="button" class="plat-btn${currentFormat === 'PPR' ? ' active' : ''}" data-fmt="PPR">Full PPR</button>` +
     `  <button type="button" class="plat-btn${currentFormat === 'Half-PPR' ? ' active' : ''}" data-fmt="Half-PPR">Half-PPR</button>` +
@@ -484,12 +477,12 @@ async function inspectPlayer(playerObj) {
     `</div>` +
     `</div>` +
     `<div class="inspector-grid">` +
-    `<div class="stat-pill"><span class="stat-label">${activeSeason} Total (${currentFormat})</span><span class="stat-val" style="color:#22c55e;">${gamesPlayed > 0 ? seasonTotalPts.toFixed(1) + ' pts' : '0.0 pts'}</span></div>` +
+    `<div class="stat-pill"><span class="stat-label">${activeSeason} Total (${currentFormat})</span><span class="stat-val" style="color:#22c55e;">${seasonTotalPts.toFixed(1)} pts</span></div>` +
     `<div class="stat-pill"><span class="stat-label">Points Per Game</span><span class="stat-val">${ppg} PPG (${gamesPlayed} GP)</span></div>` +
     `<div class="stat-pill"><span class="stat-label">Team &amp; Health</span><span class="stat-val">${playerObj.team} · ${playerObj.injury}</span></div>` +
     `<div class="stat-pill"><span class="stat-label">Waiver Velocity</span><span class="stat-val">${addVelocity}</span></div>` +
     `</div>` +
-    (gamelogHtml || `<p class="muted-note" style="margin-top: 10px;">No ${activeSeason} regular-season game log entries posted yet for ${playerObj.name} (${playerObj.team} · ${playerObj.injury}).</p>`);
+    gamelogHtml;
 
   inspectorBody.querySelectorAll('[data-fmt]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -598,12 +591,10 @@ function extractVerifiedPlayers(rawText) {
   return matches;
 }
 
-// Clean Player-Only Fact-Check Scanner (ignores bold headings and prose prepositions)
+// Clean Player-Only Fact-Check Scanner
 function verifyAiResponseNames(aiText) {
   if (Object.keys(cachedPlayersMap).length === 0) return null;
   const knownLower = new Set(Object.values(cachedPlayersMap).map((p) => p.name.toLowerCase()));
-
-  // Strip bold markdown headings (**...**) so section titles are never mistaken for player names
   const proseOnly = aiText.replace(/\*\*[^*\n]+\*\*/g, ' ');
 
   const stopFirstWords = new Set([
@@ -831,7 +822,7 @@ async function loadWire() {
     cachedArticles = newsJson.articles || [];
     cachedTrending = (Array.isArray(trendJson) ? trendJson : []).map((t) => {
       const p = playersMap[t.player_id] || { id: t.player_id, name: `Player #${t.player_id}`, pos: '?', team: 'NFL', injury: 'Unknown' };
-      return { ...p, count: t.count };
+      return { ...p, id: t.player_id, count: t.count };
     });
 
     renderWire();
@@ -979,7 +970,6 @@ function attachVerificationBadge(badgeEl, aiText, isFollowupResolution = false) 
   const flagged = verifyAiResponseNames(aiText);
   if (!flagged) return;
 
-  // Once user answers clarifying questions in follow-up turns, clear older warnings if clean
   if (isFollowupResolution && flagged.length === 0) {
     document.querySelectorAll('.chat-msg .muted-note').forEach((el) => el.classList.add('hidden'));
   }
