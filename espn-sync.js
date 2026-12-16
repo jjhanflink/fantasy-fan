@@ -1,18 +1,31 @@
 window.espnTakenMap = window.espnTakenMap || {};
 window.espnRecentMoves = window.espnRecentMoves || [];
 
-async function runEspnRelaySync() {
+function getRelayEndpoint(forceRefresh = false) {
+  const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  const base = isLocal ? '/espn-state' : 'http://127.0.0.1:11435/espn-state';
+  return forceRefresh ? `${base}?force=1` : base;
+}
+
+async function runEspnRelaySync(forceRefresh = false) {
   const banner = document.getElementById('cookieAlertBanner');
   const bannerText = document.getElementById('cookieAlertText');
+  const recheckBtn = document.getElementById('recheckCookieBtn');
   const activityCard = document.getElementById('waiverActivityCard');
   const activityTitle = document.getElementById('waiverActivityTitle');
   const movesList = document.getElementById('waiverMovesList');
 
+  if (recheckBtn) {
+    recheckBtn.disabled = true;
+    recheckBtn.textContent = 'Checking...';
+  }
+
   try {
-    const res = await fetch('http://127.0.0.1:11435/espn-state', {
-      cache: 'no-store',
-      targetAddressSpace: 'loopback'
-    });
+    const fetchOpts = { cache: 'no-store' };
+    if (location.protocol === 'https:') {
+      fetchOpts.targetAddressSpace = 'loopback';
+    }
+    const res = await fetch(getRelayEndpoint(forceRefresh), fetchOpts);
     const data = await res.json();
 
     if (!res.ok || !data.ok) {
@@ -20,8 +33,8 @@ async function runEspnRelaySync() {
         banner.classList.remove('hidden');
         banner.style.display = 'flex';
         bannerText.innerHTML = data.error_code === 'COOKIE_EXPIRED'
-          ? `⚠️ ESPN rejected your session cookie (${data.error || '401/403'}). Copy a fresh <code>espn_s2</code> from <strong>fantasy.espn.com</strong> → F12 → Application → Cookies into <code>espn_relay.py</code> and click Re-Check.`
-          : `⚠️ ESPN Relay error: <code>${data.error || 'Unknown error'}</code>`;
+          ? `⚠️ ESPN rejected your session cookie (${data.error || '401/403'}). Refresh <code>espn_s2</code> in <code>espn_relay.py</code> and click Re-Check.`
+          : `⚠️ ESPN Relay error (${new Date().toLocaleTimeString()}): <code>${data.error || 'Unknown error'}</code>`;
       }
       return false;
     }
@@ -38,7 +51,7 @@ async function runEspnRelaySync() {
 
     const dbStatus = document.getElementById('dbStatus');
     if (dbStatus) {
-      dbStatus.textContent = `${data.league_name || 'ESPN League'} synced · ${Object.keys(window.espnTakenMap).length} rostered`;
+      dbStatus.textContent = `${data.league_name || 'ESPN League'} synced (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}) · ${Object.keys(window.espnTakenMap).length} rostered`;
     }
 
     if (activityCard && movesList) {
@@ -58,7 +71,7 @@ async function runEspnRelaySync() {
     if (banner && bannerText) {
       banner.classList.remove('hidden');
       banner.style.display = 'flex';
-      bannerText.innerHTML = `⚠️ Could not reach local ESPN relay (<code>${err.message}</code>). Make sure <code>espn_relay.py</code> is running and <strong>Apps on device</strong> is enabled in site permissions, then click Re-Check.`;
+      bannerText.innerHTML = `⚠️ Browser blocked loopback relay at ${new Date().toLocaleTimeString()} (<code>${err.message}</code>). Open <a href="http://127.0.0.1:11435" style="color:#fff; text-decoration:underline;">http://127.0.0.1:11435</a> directly for instant zero-block ESPN sync.`;
     }
     const saved = localStorage.getItem('ff_espn_taken');
     if (saved) {
@@ -66,6 +79,11 @@ async function runEspnRelaySync() {
       decorateChipsWithOwnership();
     }
     return false;
+  } finally {
+    if (recheckBtn) {
+      recheckBtn.disabled = false;
+      recheckBtn.textContent = 'Re-Check Relay';
+    }
   }
 }
 
@@ -76,7 +94,6 @@ function decorateChipsWithOwnership() {
   document.querySelectorAll('#trendingList .chip').forEach((chip) => {
     if (chip.dataset.espnTagged === '1') return;
     const raw = chip.textContent || '';
-    // Chip format: "RB Sean Tucker (TB) · +4,721,904"
     const match = raw.match(/^[A-Z]+\s+(.+?)\s+\([A-Z]{2,3}\)/);
     if (!match) return;
     const playerName = match[1].trim().toLowerCase();
@@ -92,7 +109,6 @@ function decorateChipsWithOwnership() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  // Watch trendingList so whenever renderWire() redraws chips, ownership tags stay attached
   const trendEl = document.getElementById('trendingList');
   if (trendEl) {
     const obs = new MutationObserver(() => decorateChipsWithOwnership());
@@ -100,16 +116,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   document.getElementById('refreshBtn')?.addEventListener('click', () => {
-    setTimeout(runEspnRelaySync, 400);
+    setTimeout(() => runEspnRelaySync(true), 300);
   });
 
   document.getElementById('recheckCookieBtn')?.addEventListener('click', () => {
-    runEspnRelaySync();
+    runEspnRelaySync(true);
   });
 
   document.getElementById('toggleMovesBtn')?.addEventListener('click', () => {
     document.getElementById('waiverMovesList')?.classList.toggle('hidden');
   });
 
-  setTimeout(runEspnRelaySync, 800);
+  setTimeout(() => runEspnRelaySync(false), 600);
 });
