@@ -527,6 +527,99 @@ export default {
       }
     }
 
+        if (url.pathname === "/api/injuries") {
+      const season = (url.searchParams.get("season") || "2026").trim();
+      const csvUrl = `https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_${encodeURIComponent(season)}.csv`;
+      try {
+        const resp = await fetch(csvUrl, {
+          headers: { "User-Agent": "FantasyFan-Worker/1.0" },
+          cf: { cacheTtl: 21600, cacheEverything: true }
+        });
+        if (!resp.ok) {
+          return new Response(JSON.stringify({ ok: false, season, status: resp.status, injuries: {} }), {
+            status: 200,
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+          });
+        }
+        const csvText = await resp.text();
+        const parseCsvLine = (line) => {
+          const out = [];
+          let cur = "", inQ = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+              if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+              else inQ = !inQ;
+            } else if (ch === ',' && !inQ) {
+              out.push(cur);
+              cur = "";
+            } else {
+              cur += ch;
+            }
+          }
+          out.push(cur);
+          return out;
+        };
+
+        const lines = csvText.split(/\r?\n/);
+        if (lines.length < 2) {
+          return new Response(JSON.stringify({ ok: true, season, injuries: {} }), {
+            status: 200,
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+          });
+        }
+        const headers = parseCsvLine(lines[0]).map(h => h.trim());
+        const idx = (k) => headers.indexOf(k);
+        const iType = idx("season_type");
+        const iWeek = idx("week");
+        const iName = idx("full_name");
+        const iRepStatus = idx("report_status");
+        const iRepInj = idx("report_primary_injury");
+        const iPracInj = idx("practice_primary_injury");
+        const iPracStatus = idx("practice_status");
+
+        const norm = (s) => String(s || "").toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "").replace(/[^a-z\s]/g, "").replace(/\s+/g, " ").trim();
+        const injuries = {};
+
+        for (let r = 1; r < lines.length; r++) {
+          const ln = lines[r];
+          if (!ln) continue;
+          const cols = parseCsvLine(ln);
+          const sType = iType >= 0 ? (cols[iType] || "").trim() : "REG";
+          if (sType && sType !== "REG") continue;
+          const wk = iWeek >= 0 ? (cols[iWeek] || "").trim() : "";
+          const name = iName >= 0 ? norm(cols[iName]) : "";
+          if (!name || !wk) continue;
+
+          const status = (iRepStatus >= 0 ? cols[iRepStatus] : "").trim();
+          const injury = ((iRepInj >= 0 ? cols[iRepInj] : "") || (iPracInj >= 0 ? cols[iPracInj] : "")).trim();
+          const practice = (iPracStatus >= 0 ? cols[iPracStatus] : "").trim();
+          if (!status && !injury && !practice) continue;
+
+          if (!injuries[name]) injuries[name] = {};
+          injuries[name][wk] = { status, injury, practice };
+        }
+
+        return new Response(JSON.stringify({
+          ok: true,
+          season,
+          playerCount: Object.keys(injuries).length,
+          injuries
+        }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=3600",
+            "Access-Control-Allow-Origin": "*"
+          }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message || "Injury fetch failed", injuries: {} }), {
+          status: 200,
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+        });
+      }
+    }
     return env.ASSETS.fetch(request);
   }
 };
