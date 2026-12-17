@@ -804,7 +804,7 @@ function buildLiveNflContext(textToScan) {
       ? `Verified Active Players: ${verified.slice(0, 90).map((p) => `${p.name} (${p.pos}, ${p.team}, ${p.status})`).join('; ')}\n`
       : '') +
     `STRICT INTERVIEW & ANTI-HALLUCINATION RULES:\n` +
-    `1. NEVER guess or assume a smudged, unreadable, or missing cell. If smudgedOrUnverifiedCells is non-empty, if spatialColumnMatched is false, or if key positions look missing/unclear, ASK the user brief clarifying interview questions FIRST.\n` +
+    `1. If spatialColumnMatched is true and smudgedOrUnverifiedCells is empty, the draft board is 100% VERIFIED official data—DO NOT ask clarifying questions, DO NOT question "FA" team tags, and proceed directly to grading.\n` +
     `2. Grade "${myTeam}" strictly on players in myTeam.autoExtractedRoster (and User Clarifications). Treat otherTeamsDraftedPool as rival teams.\n` +
     `3. NEVER invent, recommend, or name any player not listed in Verified Active Players above.`
   );
@@ -1161,7 +1161,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
   const userContent =
     `${liveContext}\n\n` +
     (draftText ? `Structured Draft JSON:\n${draftText}\n\n` : '') +
-    `Review "${myTeam}". Remember: if any cells are smudged/unverified or key roster slots appear missing due to OCR blur, ask me clarifying interview questions first instead of guessing.`;
+    `Review "${myTeam}". If smudgedOrUnverifiedCells is empty and spatialColumnMatched is true, this is a verified official draft board—skip clarifying questions and immediately output my full grade and breakdown.`;
 
   filmChatHistory = [
     {

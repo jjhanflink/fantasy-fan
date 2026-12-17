@@ -1227,9 +1227,8 @@ function injectEspnDraftLoaderButton() {
         team: pk.nflTeam
       }));
 
-      const myOverallSet = new Set(data.picks.filter(matchesMyTeam).map(pk => pk.overall));
       const rivalPicks = data.picks
-        .filter(pk => !matchesMyTeam(pk) && (myOverallSet.has(pk.overall + 1) || myOverallSet.has(pk.overall + 2) || myOverallSet.has(pk.overall - 1)))
+        .filter(pk => !matchesMyTeam(pk))
         .map(pk => `${pk.round}.${String(pk.roundPick).padStart(2, '0')} ${pk.player} (${pk.pos}, ${pk.nflTeam}) - ${pk.teamName}`);
 
       const scoring = document.getElementById('scoringSelect')?.value || 'PPR';
