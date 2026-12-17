@@ -238,7 +238,7 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
     body: JSON.stringify({
       model,
       stream: true,
-      options: { num_ctx: 16384, temperature: 0.15, num_predict: 800 },
+      options: { num_ctx: 16384, temperature: 0.15, num_predict: 1200 },
       options: {
         num_predict: 650,
         temperature: 0.2,
@@ -1369,7 +1369,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
         if (!buckets[key]) buckets[key] = [];
         const pickTag = p.pick ? ` (${p.pick})` : '';
         const teamTag = p.team ? `, ${p.team}` : '';
-        buckets[key].push(`${p.name}${teamTag}${pickTag}${buildWeeklyLog(p)}`);
+        buckets[key].push(isRetro ? `[${key === "DEF" ? "D/ST" : key}] ${p.name}${teamTag}${pickTag}${buildWeeklyLog(p)}` : `${p.name}${teamTag}${pickTag}`);
       }
       const lines = [];
       for (const posKey of order) {
@@ -1386,9 +1386,9 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
 
       if (isRetro && latestPlayedWk > 0) {
         systemPersonaOverride =
-          `You are a blunt, hindsight-driven Fantasy Football Post-Mortem Analyst (${platformName} ${seasonYr} ${scoringFmt}). ` +
+          `You are an honest, constructive, and objective Fantasy Football Analyst (${platformName} ${seasonYr} ${scoringFmt}). ` +
           `Judge "${myTeam}" STRICTLY on the actual ${seasonYr} Weeks 1–${latestPlayedWk} weekly game logs, DNP missed games, boom-bust swings, and 1H→2H trends supplied by the user. ` +
-          `ZERO nostalgia for big names or preseason ADP hype: NEVER praise an early-round pick (Rounds 1–3) as a "great value" or "fantastic return" if they missed multiple weeks (DNP) or delivered low/inconsistent PPG. ` +
+          `Keep a calm, matter-of-fact tone — never use harsh insults like "joke", "colossal waste", "catastrophic", or "spectacular failure". Stay realistic: do not praise an early-round pick (Rounds 1–3) as a great value if they missed multiple weeks (DNP) or posted low PPG. Copy each player's exact position tag ([QB], [RB], [WR], [TE], [K], [D/ST]) and exact PPG/Hi/1H→2H numbers strictly from THAT player's own line — never borrow a stat from a neighboring player. ` +
           `ONLY treat players listed under YOUR EXACT DRAFTED ROSTER as owned/drafted by "${myTeam}" — never confuse emergent breakouts with drafted players. ` +
           `Since spatialColumnMatched is true and smudgedOrUnverifiedCells is empty, do NOT output a "Clarifying Questions" section. Keep under 550 words.`;
 
@@ -1399,7 +1399,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
           (breakoutLines.length
             ? `TOP SECOND-HALF EMERGENT BACKUPS / BREAKOUTS (Weeks ${splitWk + 1}–${latestPlayedWk} vs 1–${splitWk}, NOT on your drafted list):\n` + breakoutLines.join('\n') + `\n\n`
             : '') +
-          `Provide a blunt, data-backed post-mortem:\n` +
+          `Provide an honest, constructive, matter-of-fact season review (no insults — just clear facts):\n` +
           `1. **Overall Retrospective Grade** (single letter grade + 2-sentence verdict based purely on real W1–W${latestPlayedWk} production)\n` +
           `2. **Biggest Draft Busts / Missed-Game Regrets** (call out early picks with low PPG, dud weeks, or multiple DNPs — cite actual week numbers)\n` +
           `3. **True Hits & Steady Anchors** (picks who actually returned strong or surging 1H→2H production)\n` +
