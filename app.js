@@ -1006,6 +1006,48 @@ document.getElementById('clearFileBtn').addEventListener('click', () => {
 
 document.getElementById('resetChatBtn').addEventListener('click', () => {
   if (activeAbortController) activeAbortController.abort();
+  // Pre-group verified roster by position in JS so gemma3:4b never mixes in rival players
+  let groundedPrompt = userContent;
+  window.__ffRivalPool = [];
+  try {
+    const parsedBoard = JSON.parse(document.getElementById('draftInput')?.value || '{}');
+    const roster = parsedBoard?.myTeam?.autoExtractedRoster || [];
+    const rivals = parsedBoard?.otherTeamsDraftedPool || [];
+    window.__ffRivalPool = Array.isArray(rivals) ? rivals : [];
+
+    if (parsedBoard?.spatialColumnMatched && roster.length > 0) {
+      const order = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'DEF', 'K'];
+      const buckets = {};
+      for (const p of roster) {
+        const key = (p.pos || 'FLEX').toUpperCase();
+        if (!buckets[key]) buckets[key] = [];
+        const pickTag = p.pick ? ` (${p.pick})` : '';
+        const teamTag = p.team ? `, ${p.team}` : '';
+        buckets[key].push(`${p.name}${teamTag}${pickTag}`);
+      }
+      const lines = [];
+      for (const posKey of order) {
+        if (buckets[posKey]?.length) {
+          const label = posKey === 'DEF' ? 'D/ST' : posKey;
+          lines.push(`${label} (${buckets[posKey].length}): ${buckets[posKey].join(' | ')}`);
+        }
+      }
+      const myCount = roster.length;
+      groundedPrompt =
+        `Official ${parsedBoard.leagueSize || 16}-Team ${parsedBoard.scoring || 'PPR'} Draft Board for "${myTeam}" (${myCount} picks).\n` +
+        `YOUR EXACT ROSTER (ONLY players you drafted — do NOT add anyone else):\n` +
+        lines.join('\n') + `\n\n` +
+        `Provide:\n` +
+        `1. **Overall Grade** (single letter grade + 2-sentence summary)\n` +
+        `2. **Best Value Picks** (2-3 picks from the list above)\n` +
+        `3. **Biggest Concerns / Weaknesses** (2-3 honest points)\n` +
+        `4. **Positional Breakdown** (QB, RB, WR, TE, D/ST, K — mention only players listed above)\n` +
+        `5. **Top 2 Moves to Improve** (waiver/trade strategy, no invented players)`;
+    }
+  } catch (_) {
+    // Non-JSON paste falls back to original userContent
+  }
+
   filmChatHistory = [];
   filmChatThread.innerHTML = '';
   document.getElementById('filmOutputCard').classList.add('hidden');
@@ -1162,6 +1204,47 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
     `${liveContext}\n\n` +
     (draftText ? `Structured Draft JSON:\n${draftText}\n\n` : '') +
     `Review "${myTeam}". If smudgedOrUnverifiedCells is empty and spatialColumnMatched is true, this is a verified official draft board—skip clarifying questions and immediately output my full grade and breakdown.`;
+  // Pre-group verified roster by position in JS so gemma3:4b never mixes in rival players
+  let groundedPrompt = userContent;
+  window.__ffRivalPool = [];
+  try {
+    const parsedBoard = JSON.parse(document.getElementById('draftInput')?.value || '{}');
+    const roster = parsedBoard?.myTeam?.autoExtractedRoster || [];
+    const rivals = parsedBoard?.otherTeamsDraftedPool || [];
+    window.__ffRivalPool = Array.isArray(rivals) ? rivals : [];
+
+    if (parsedBoard?.spatialColumnMatched && roster.length > 0) {
+      const order = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'DEF', 'K'];
+      const buckets = {};
+      for (const p of roster) {
+        const key = (p.pos || 'FLEX').toUpperCase();
+        if (!buckets[key]) buckets[key] = [];
+        const pickTag = p.pick ? ` (${p.pick})` : '';
+        const teamTag = p.team ? `, ${p.team}` : '';
+        buckets[key].push(`${p.name}${teamTag}${pickTag}`);
+      }
+      const lines = [];
+      for (const posKey of order) {
+        if (buckets[posKey]?.length) {
+          const label = posKey === 'DEF' ? 'D/ST' : posKey;
+          lines.push(`${label} (${buckets[posKey].length}): ${buckets[posKey].join(' | ')}`);
+        }
+      }
+      const myCount = roster.length;
+      groundedPrompt =
+        `Official ${parsedBoard.leagueSize || 16}-Team ${parsedBoard.scoring || 'PPR'} Draft Board for "${myTeam}" (${myCount} picks).\n` +
+        `YOUR EXACT ROSTER (ONLY players you drafted — do NOT add anyone else):\n` +
+        lines.join('\n') + `\n\n` +
+        `Provide:\n` +
+        `1. **Overall Grade** (single letter grade + 2-sentence summary)\n` +
+        `2. **Best Value Picks** (2-3 picks from the list above)\n` +
+        `3. **Biggest Concerns / Weaknesses** (2-3 honest points)\n` +
+        `4. **Positional Breakdown** (QB, RB, WR, TE, D/ST, K — mention only players listed above)\n` +
+        `5. **Top 2 Moves to Improve** (waiver/trade strategy, no invented players)`;
+    }
+  } catch (_) {
+    // Non-JSON paste falls back to original userContent
+  }
 
   filmChatHistory = [
     {
@@ -1172,7 +1255,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
         `HARD STOP: If myTeam.autoExtractedRoster is empty AND User Clarifications has no player list, DO NOT assign a letter grade and DO NOT evaluate stray names from otherTeamsDraftedPool—stop and ask the user to paste their drafted players. Otherwise evaluate "${myTeam}" strictly on myTeam.autoExtractedRoster (plus User Clarifications), using otherTeamsDraftedPool only for league context. ` +
         `NEVER mention or recommend any player not listed in Verified Active Players. Keep under 350 words.`,
     },
-    { role: 'user', content: userContent },
+    { role: 'user', content: groundedPrompt },
   ];
 
   const { body: assistantBody, badge } = appendChatBubble('assistant', `Inspecting "${myTeam}" & checking for smudged cells...`);
@@ -1245,7 +1328,20 @@ async function sendFollowup() {
       promptText = text.slice(0, 4500) + '\n[...truncated to fit local model context...]';
     }
   }
-  const extraContext = buildLiveNflContext(promptText);
+    let rivalRoundSnippet = '';
+  const roundMatch = promptText.match(/\b(?:round|rd|r)\s*(\d{1,2})\b/i);
+  if (roundMatch && Array.isArray(window.__ffRivalPool) && window.__ffRivalPool.length > 0) {
+    const rNum = roundMatch[1];
+    const rPrefix = `${rNum}.`;
+    const hits = window.__ffRivalPool
+      .filter((entry) => typeof entry === 'string' ? entry.startsWith(rPrefix) : String(entry?.pick || '').startsWith(rPrefix))
+      .slice(0, 16)
+      .map((entry) => typeof entry === 'string' ? entry : `${entry.pick} ${entry.name} (${entry.pos}, ${entry.team}) - ${entry.draftedBy || ''}`);
+    if (hits.length) {
+      rivalRoundSnippet = `\n\n[Rival Picks in Round ${rNum}]:\n` + hits.join('\n');
+    }
+  }
+  const extraContext = buildLiveNflContext(promptText) + rivalRoundSnippet;
   filmChatHistory.push({
     role: 'user',
     content:
