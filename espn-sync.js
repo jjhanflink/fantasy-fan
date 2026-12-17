@@ -1267,3 +1267,213 @@ document.addEventListener('DOMContentLoaded', () => {
   injectEspnDraftLoaderButton();
 });
 // LEAGUE_CLICK_AND_DRAFT_END
+
+// STEP12_CONFIRM_AND_RECAP_START
+function injectPasteRecapBox() {
+  const filmPanel = document.getElementById('tab-film');
+  if (!filmPanel || document.getElementById('pasteRecapContainer')) return;
+  const uploadBox = filmPanel.querySelector('.upload-box');
+  if (!uploadBox) return;
+
+  const box = document.createElement('div');
+  box.id = 'pasteRecapContainer';
+  box.style.cssText = 'margin:10px 0 12px 0; padding:10px 12px; border:1px solid #334155; border-radius:8px; background:rgba(15,23,42,0.65);';
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+      <strong style="font-size:0.86rem; color:#f8fafc;">Paste Draft Recap (Mock / Non-ESPN Drafts)</strong>
+      <span class="muted-note" style="font-size:0.78rem;">Copy text from a Draft Recap page (<code>Ctrl+C</code>) and paste below to skip screenshot OCR</span>
+    </div>
+    <textarea id="pasteRecapInput" rows="4" placeholder="Paste Round 1 ... Round 16 draft recap text here..." style="width:100%; box-sizing:border-box; padding:8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:#f8fafc; font-size:0.82rem; font-family:inherit; resize:vertical;"></textarea>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px;">
+      <button id="parseRecapBtn" type="button" class="btn-primary" style="padding:6px 14px; font-size:0.82rem;">Parse Pasted Recap</button>
+      <button id="clearRecapBtn" type="button" style="padding:6px 12px; font-size:0.82rem; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#cbd5e1; cursor:pointer;">Clear</button>
+      <span id="parseRecapStatus" class="muted-note" style="font-size:0.8rem;"></span>
+    </div>
+  `;
+
+  uploadBox.parentElement.insertBefore(box, uploadBox);
+
+  document.getElementById('clearRecapBtn').addEventListener('click', () => {
+    document.getElementById('pasteRecapInput').value = '';
+    document.getElementById('parseRecapStatus').textContent = '';
+  });
+
+  document.getElementById('parseRecapBtn').addEventListener('click', () => {
+    const raw = (document.getElementById('pasteRecapInput')?.value || '').trim();
+    const statusEl = document.getElementById('parseRecapStatus');
+    if (!raw) {
+      if (statusEl) statusEl.textContent = 'Paste some draft recap text first.';
+      return;
+    }
+
+    const typedRaw = (document.getElementById('teamNameInput')?.value || '').trim().toLowerCase();
+    const tokens = typedRaw
+      .replace(/[()]/g, '|')
+      .split('|')
+      .map(s => s.trim())
+      .filter(s => s.length >= 2);
+
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let curRound = 1;
+    let pickInRound = 0;
+    const myPicks = [];
+    const rivalPicks = [];
+
+    const posRegex = /\b(QB|RB|WR|TE|K|D\/ST|DEF)\b/;
+    const teamRegex = /\b(ARI|ATL|BAL|BUF|CAR|CHI|CIN|CLE|DAL|DEN|DET|GB|HOU|IND|JAX|KC|LV|LAC|LAR|MIA|MIN|NE|NO|NYG|NYJ|PHI|PIT|SF|SEA|TB|TEN|WAS|FA)\b/;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const rMatch = line.match(/^Round\s+(\d+)/i);
+      if (rMatch) {
+        curRound = Number(rMatch[1]);
+        pickInRound = 0;
+        continue;
+      }
+
+      if (/^(NO\.|Player|Team|Pick|Overall)$/i.test(line)) continue;
+
+      const lower = line.toLowerCase();
+      const isMyTeamLine = tokens.length > 0 && tokens.some(tok => lower.includes(tok));
+
+      if (isMyTeamLine && i >= 1) {
+        const prev = lines[i - 1];
+        if (prev && !/^Round\s+\d+/i.test(prev) && !/^\d+$/.test(prev) && !/^(NO\.|Player|Team)$/i.test(prev)) {
+          pickInRound += 1;
+          const posM = prev.match(posRegex);
+          const tmM = prev.match(teamRegex);
+          const cleanName = prev
+            .replace(/\b(QB|RB|WR|TE|K|D\/ST|DEF)\b/g, '')
+            .replace(/[,·|-]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          myPicks.push({
+            pick: `${curRound}.${String(pickInRound).padStart(2, '0')}`,
+            name: cleanName || prev,
+            pos: posM ? (posM[1] === 'DEF' ? 'D/ST' : posM[1]) : 'FLEX',
+            team: tmM ? tmM[1] : 'FA'
+          });
+          continue;
+        }
+      }
+
+      // Capture compact rival pick lines when a player+position pattern appears
+      if (posRegex.test(line) && !isMyTeamLine && line.length > 4 && line.length < 80) {
+        const nextLine = lines[i + 1] || '';
+        const ownerTag = nextLine && !posRegex.test(nextLine) && !/^Round\s+\d+/i.test(nextLine) && !/^\d+$/.test(nextLine) ? ` - ${nextLine}` : '';
+        rivalPicks.push(`R${curRound} ${line}${ownerTag}`);
+      }
+    }
+
+    const leagueSize = Number(document.getElementById('teamCountSelect')?.value || 12);
+    const scoring = document.getElementById('scoringSelect')?.value || 'PPR';
+    const season = typeof activeSeason !== 'undefined' && activeSeason ? activeSeason : '2026';
+    const draftBox = document.getElementById('draftInput');
+
+    if (draftBox) {
+      draftBox.value = JSON.stringify({
+        season: String(season),
+        source: 'Pasted Draft Recap Text',
+        platform: localStorage.getItem('ff_platform') || 'ESPN',
+        leagueSize,
+        scoring,
+        spatialColumnMatched: myPicks.length > 0,
+        myTeam: {
+          teamName: document.getElementById('teamNameInput')?.value || 'My Team',
+          verifiedRosterCount: myPicks.length,
+          autoExtractedRoster: myPicks,
+          smudgedOrUnverifiedCells: []
+        },
+        otherTeamsDraftedPool: rivalPicks.slice(0, 260)
+      }, null, 2);
+    }
+
+    if (statusEl) {
+      statusEl.textContent = myPicks.length
+        ? `✅ Parsed ${myPicks.length} of your picks + ${Math.min(rivalPicks.length, 260)} rival lines! Click Run AI Film Room.`
+        : `Parsed 0 picks matching "${document.getElementById('teamNameInput')?.value}". Double-check your Team/Owner name above.`;
+    }
+  });
+}
+
+function injectClarifyActionBar() {
+  const thread = document.getElementById('filmChatThread');
+  if (!thread || document.getElementById('ffClarifyBar')) return;
+
+  const bar = document.createElement('div');
+  bar.id = 'ffClarifyBar';
+  bar.style.cssText = 'display:none; margin-top:10px; padding:10px 12px; border:1px solid #334155; border-radius:8px; background:rgba(15,23,42,0.85);';
+  bar.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+      <span style="font-size:0.84rem; color:#e2e8f0;"><strong>Is the extracted roster &amp; draft info above correct?</strong></span>
+      <div style="display:flex; gap:8px;">
+        <button id="ffConfirmCheckBtn" type="button" style="padding:6px 12px; border-radius:6px; border:1px solid #16a34a; background:#15803d; color:#f0fdf4; font-weight:700; cursor:pointer; font-size:0.84rem;">✓ Yes, Confirm</button>
+        <button id="ffRejectXBtn" type="button" style="padding:6px 12px; border-radius:6px; border:1px solid #dc2626; background:#991b1b; color:#fef2f2; font-weight:700; cursor:pointer; font-size:0.84rem;">✕ No, Needs Fix</button>
+      </div>
+    </div>
+    <div id="ffFixBox" style="display:none; margin-top:10px;">
+      <label for="ffFixInput" style="display:block; font-size:0.8rem; color:#cbd5e1; margin-bottom:4px;">What's wrong or what corrections need to be made?</label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <input id="ffFixInput" type="text" placeholder="e.g., I drafted X instead of Y, or Round 4 pick was..." style="flex:1; min-width:220px; padding:7px 10px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#f8fafc; font-size:0.84rem;" />
+        <button id="ffSendFixBtn" type="button" class="btn-primary" style="padding:7px 14px; font-size:0.84rem;">Send Correction</button>
+      </div>
+    </div>
+  `;
+
+  thread.parentElement.insertBefore(bar, thread.nextSibling);
+
+  const sendViaFollowup = (msg) => {
+    const input = document.getElementById('followupInput');
+    const sendBtn = document.getElementById('sendFollowupBtn');
+    if (input && sendBtn) {
+      input.value = msg;
+      sendBtn.click();
+    }
+  };
+
+  document.getElementById('ffConfirmCheckBtn').addEventListener('click', () => {
+    bar.style.display = 'none';
+    sendViaFollowup('Confirmed: the roster and league details are complete and accurate. Keep the exact same objective grading criteria (do not inflate or deflate the grade just for confirming) and present the final clean breakdown without asking more clarifying questions.');
+  });
+
+  document.getElementById('ffRejectXBtn').addEventListener('click', () => {
+    const fixBox = document.getElementById('ffFixBox');
+    fixBox.style.display = 'block';
+    document.getElementById('ffFixInput')?.focus();
+  });
+
+  const submitFix = () => {
+    const fixInput = document.getElementById('ffFixInput');
+    const val = (fixInput?.value || '').trim();
+    if (!val) return;
+    fixInput.value = '';
+    document.getElementById('ffFixBox').style.display = 'none';
+    bar.style.display = 'none';
+    sendViaFollowup(`Corrections needed to my draft data: ${val}. Please update your analysis based on these corrections.`);
+  };
+
+  document.getElementById('ffSendFixBtn').addEventListener('click', submitFix);
+  document.getElementById('ffFixInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitFix();
+    }
+  });
+
+  // Automatically show the ✓ / ✕ bar whenever a new AI message appears in the thread
+  const obs = new MutationObserver(() => {
+    const msgs = thread.querySelectorAll('.chat-msg');
+    if (msgs.length > 0) {
+      bar.style.display = 'block';
+    } else {
+      bar.style.display = 'none';
+    }
+  });
+  obs.observe(thread, { childList: true });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  injectPasteRecapBox();
+  injectClarifyActionBar();
+});
+// STEP12_CONFIRM_AND_RECAP_END
