@@ -1633,3 +1633,147 @@ document.addEventListener('DOMContentLoaded', () => {
   initInPlaceInspectorModal();
 });
 // INSPECTOR_STAY_IN_TAB_END
+
+// MISSING_WEEKS_ROWS_START
+function injectMissingInspectorWeeks() {
+  const body = document.getElementById('inspectorBody');
+  const title = document.getElementById('inspectorTitle');
+  if (!body || !title) return;
+
+  let isInjecting = false;
+  const fillRows = () => {
+    if (isInjecting) return;
+    const table = body.querySelector('table');
+    const tbody = table?.querySelector('tbody');
+    if (!table || !tbody) return;
+    if (tbody.dataset.ffWeeksFilled === '1') return;
+
+    // Skip D/ST cards (handled separately by /api/espn-dst)
+    const titleText = title.textContent || '';
+    if (/\b(D\/ST|DEF)\b/i.test(titleText)) return;
+
+    // Parse "Name · POS (TEAM)" from inspectorTitle
+    const tm = titleText.match(/\(([A-Z]{2,3})\)/);
+    const nflTeam = tm ? tm[1] : '';
+    const rawName = titleText.split('·')[0].replace(/^(QB|RB|WR|TE|K)\s+/i, '').trim();
+    const norm = (s) => String(s || '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+
+    // Look up Sleeper player meta if cached
+    let pMeta = null;
+    if (typeof cachedPlayersMap === 'object' && cachedPlayersMap) {
+      const target = norm(rawName);
+      pMeta = Object.values(cachedPlayersMap).find(p => norm(p?.name) === target) || null;
+    }
+
+    const teamCode = (nflTeam || pMeta?.team || '').toUpperCase();
+    const seasonYr = (typeof activeSeason !== 'undefined' && activeSeason) ? activeSeason : '2026';
+    const cache = (typeof weeklyStatsCache === 'object' && weeklyStatsCache) ? weeklyStatsCache : {};
+
+    // Determine which weeks already exist in the rendered table
+    const existingRows = Array.from(tbody.querySelectorAll('tr'));
+    const presentWeeks = new Set();
+    const colCount = table.querySelectorAll('thead th').length || existingRows[0]?.children?.length || 4;
+
+    existingRows.forEach(tr => {
+      const firstTxt = (tr.children[0]?.textContent || '').trim();
+      const wm = firstTxt.match(/^(?:wk?|week\s*)?(\d{1,2})\b/i);
+      if (wm) presentWeeks.add(Number(wm[1]));
+    });
+
+    // Find the latest cached week that actually has real NFL games
+    let maxWk = 0;
+    for (let wk = 1; wk <= 18; wk++) {
+      const wkData = cache[`${seasonYr}_${wk}`];
+      if (wkData && Object.keys(wkData).length > 50) {
+        maxWk = wk;
+      }
+    }
+    if (maxWk === 0 && presentWeeks.size > 0) {
+      maxWk = Math.max(...presentWeeks);
+    }
+    if (maxWk === 0) return;
+
+    // Check if the player's NFL team played each week (detects exact BYE weeks)
+    const teamPlayedWeek = (wk) => {
+      if (!teamCode || teamCode === 'FA') return false;
+      const wkData = cache[`${seasonYr}_${wk}`];
+      if (!wkData) return true;
+      if (wkData[teamCode]) return true;
+      if (typeof cachedPlayersMap === 'object' && cachedPlayersMap) {
+        for (const [pid, meta] of Object.entries(cachedPlayersMap)) {
+          if (String(meta?.team || '').toUpperCase() === teamCode && wkData[pid]) {
+            const st = wkData[pid];
+            if (st.pass_att || st.rush_att || st.rec_tgt || st.gp === 1) return true;
+          }
+        }
+        return false;
+      }
+      return true;
+    };
+
+    const rowsToAdd = [];
+    for (let wk = 1; wk <= maxWk; wk++) {
+      if (presentWeeks.has(wk)) continue;
+
+      const wkData = cache[`${seasonYr}_${wk}`] || {};
+      const st = pMeta?.id ? wkData[pMeta.id] : null;
+      const played = st && (st.gp === 1 || st.gms_active === 1);
+      const isTeamBye = teamCode && teamCode !== 'FA' && !teamPlayedWeek(wk);
+
+      let reason = 'DNP / Inactive (no stats)';
+      let badgeColor = '#94a3b8';
+
+      if (isTeamBye) {
+        reason = `BYE (${teamCode})`;
+        badgeColor = '#38bdf8';
+      } else if (!teamCode || teamCode === 'FA') {
+        reason = 'DNP · Free Agent / No team';
+        badgeColor = '#f59e0b';
+      } else if (played) {
+        reason = 'Active · No recorded stats';
+        badgeColor = '#cbd5e1';
+      } else if (wk === maxWk && pMeta?.injury_status) {
+        reason = `DNP · ${String(pMeta.injury_status).toUpperCase()}`;
+        badgeColor = '#f87171';
+      }
+
+      const tr = document.createElement('tr');
+      tr.className = 'ff-missing-week-row';
+      tr.style.opacity = '0.72';
+      tr.innerHTML =
+        `<td>Wk ${wk}</td>` +
+        `<td colspan="${Math.max(1, colCount - 2)}" style="color:${badgeColor}; font-style:italic; font-size:0.82rem;">${reason}</td>` +
+        `<td style="color:#64748b;">—</td>`;
+      rowsToAdd.push({ wk, tr });
+    }
+
+    if (rowsToAdd.length === 0) {
+      tbody.dataset.ffWeeksFilled = '1';
+      return;
+    }
+
+    isInjecting = true;
+    try {
+      const combined = [];
+      existingRows.forEach(tr => {
+        const firstTxt = (tr.children[0]?.textContent || '').trim();
+        const wm = firstTxt.match(/^(?:wk?|week\s*)?(\d{1,2})\b/i);
+        combined.push({ wk: wm ? Number(wm[1]) : 99, tr });
+      });
+      rowsToAdd.forEach(item => combined.push(item));
+      combined.sort((a, b) => a.wk - b.wk);
+      combined.forEach(item => tbody.appendChild(item.tr));
+      tbody.dataset.ffWeeksFilled = '1';
+    } finally {
+      isInjecting = false;
+    }
+  };
+
+  const obs = new MutationObserver(() => fillRows());
+  obs.observe(body, { childList: true, subtree: true });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  injectMissingInspectorWeeks();
+});
+// MISSING_WEEKS_ROWS_END
