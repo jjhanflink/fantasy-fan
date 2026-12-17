@@ -134,6 +134,7 @@ export default {
             const playerObj = {
               name: fullName,
               pos: POS_MAP[p.defaultPositionId] || "FLEX",
+              slotId: entry.lineupSlotId,
               nflTeam: NFL_TEAM_MAP[p.proTeamId] || "FA",
               status: p.injuryStatus && p.injuryStatus !== "ACTIVE" ? p.injuryStatus : ""
             };
@@ -146,6 +147,20 @@ export default {
               starters.push(playerObj);
             }
           }
+
+          const slotRank = (p) => {
+            const s = p.slotId;
+            if (s === 0) return 1; // QB
+            if (s === 2) return 2; // RB
+            if (s === 4) return 3; // WR
+            if (s === 6) return 4; // TE
+            if (s === 23 || s === 3 || s === 5 || s === 7) return 5; // FLEX / OP
+            if (s === 16) return 6; // D/ST
+            if (s === 17) return 7; // K
+            const posOrder = { QB: 1, RB: 2, WR: 3, TE: 4, FLEX: 5, "D/ST": 6, DEF: 6, K: 7 };
+            return posOrder[p.pos] || 8;
+          };
+          starters.sort((a, b) => slotRank(a) - slotRank(b));
 
           teamsList.push({
             id: t.id,

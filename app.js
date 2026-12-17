@@ -238,6 +238,7 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
     body: JSON.stringify({
       model,
       stream: true,
+      options: { num_ctx: 8192 },
       options: {
         num_predict: 650,
         temperature: 0.2,
@@ -246,7 +247,11 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
     }),
   });
 
-  if (!res.ok) throw new Error(`Ollama returned ${res.status} (is ${model} running?)`);
+  if (!res.ok) {
+    let detail = '';
+    try { detail = await res.text(); } catch (_) {}
+    throw new Error(`Ollama returned ${res.status}${detail ? ': ' + detail.slice(0, 220) : ` (is ${model} running?)`}`);
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -600,7 +605,7 @@ function verifyAiResponseNames(aiText) {
   const stopFirstWords = new Set([
     'With', 'For', 'The', 'This', 'That', 'Assuming', 'Drafting', 'Picking', 'Targeting',
     'Overall', 'Roster', 'Positional', 'Immediate', 'Clarifying', 'Injured', 'Super',
-    'Pro', 'League', 'Running', 'Wide', 'Tight', 'Quarterback', 'Waiver', 'Red',
+    'Pro', 'League', 'Running', 'Wide', 'Tight', 'Quarterback', 'Waiver', 'Red', 'Free', 'Verified', 'Active', 'Healthy', 'Injured', 'Agent', 'Player', 'Players', 'Flex', 'Bench', 'Starters', 'Round', 'Week', 'Standard', 'Evaluation', 'Rationale', 'Grade', 'User', 'Confirmed', 'Questionable', 'Doubtful',
     'Fantasy', 'Film', 'Steady', 'Pre', 'Season', 'Based', 'Given', 'Once', 'Before',
     'After', 'However', 'Address', 'Secure', 'Thank', 'Thanks', 'Your', 'My',
   ]);
@@ -1164,7 +1169,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
       content:
         `You are the Fantasy Fan Film Room coach (${activePlatform} ${activeSeason}). ${lensInstruction} ` +
         `CRITICAL INTERVIEW RULE: Treat smudged or unverified cells like an unreadable number on a work document—NEVER guess or invent players. If smudgedOrUnverifiedCells has entries, or if spatialColumnMatched is false, or if expected positions (QB/RB/WR/TE/K/DEF) appear cut off, start with a **Clarifying Questions** section asking the user to confirm those exact cells before giving a final verdict. ` +
-        `Evaluate "${myTeam}" strictly on myTeam.autoExtractedRoster (plus User Clarifications), using otherTeamsDraftedPool only for league context. ` +
+        `HARD STOP: If myTeam.autoExtractedRoster is empty AND User Clarifications has no player list, DO NOT assign a letter grade and DO NOT evaluate stray names from otherTeamsDraftedPool—stop and ask the user to paste their drafted players. Otherwise evaluate "${myTeam}" strictly on myTeam.autoExtractedRoster (plus User Clarifications), using otherTeamsDraftedPool only for league context. ` +
         `NEVER mention or recommend any player not listed in Verified Active Players. Keep under 350 words.`,
     },
     { role: 'user', content: userContent },
@@ -1216,11 +1221,35 @@ async function sendFollowup() {
   appendChatBubble('user', text);
   const { body: assistantBody, badge } = appendChatBubble('assistant', 'Updating analysis with your answers...');
 
-  const extraContext = buildLiveNflContext(text);
+  let promptText = text;
+  if (/Round\s+1\b/i.test(text) && /Round\s+2\b/i.test(text) && text.length > 1500) {
+    const targetTeam = (teamNameInput?.value || '').trim().toLowerCase().replace(/\s*\([^)]*\)\s*/g, '').trim();
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const myPicks = [];
+    let curRound = '';
+    for (let i = 0; i < lines.length; i++) {
+      const rMatch = lines[i].match(/^Round\s+(\d+)/i);
+      if (rMatch) { curRound = `R${rMatch[1]}`; continue; }
+      const lower = lines[i].toLowerCase();
+      if (targetTeam && lower.includes(targetTeam) && i >= 1) {
+        const playerLine = lines[i - 1];
+        const pickNo = i >= 2 && /^\d+$/.test(lines[i - 2]) ? `.${lines[i - 2]}` : '';
+        if (playerLine && !/^(NO\.|Player|Team)$/i.test(playerLine)) {
+          myPicks.push(`${curRound}${pickNo}: ${playerLine}`);
+        }
+      }
+    }
+    if (myPicks.length > 0) {
+      promptText = `Here is my complete extracted draft roster for "${teamNameInput?.value || 'My Team'}":\n` + myPicks.join('\n') + `\n\nPlease evaluate my draft with a grade, best picks, misses, and biggest strengths/weaknesses.`;
+    } else if (text.length > 4500) {
+      promptText = text.slice(0, 4500) + '\n[...truncated to fit local model context...]';
+    }
+  }
+  const extraContext = buildLiveNflContext(promptText);
   filmChatHistory.push({
     role: 'user',
     content:
-      `${text}\n\n` +
+      `${promptText}\n\n` +
       `[User Clarification Resolved — Accept these facts as confirmed ground truth, do NOT re-ask resolved questions, and revise your draft grade accordingly]\n` +
       `${extraContext}`,
   });

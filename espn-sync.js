@@ -272,12 +272,31 @@ function renderLeagueTeams() {
 
   const q = (document.getElementById('teamSearchInput')?.value || '').trim().toLowerCase();
 
-  const fmtPlayer = (p) => {
+  const starterSlotRank = (p) => {
+    const s = p.slotId;
+    if (s === 0) return 1;
+    if (s === 2) return 2;
+    if (s === 4) return 3;
+    if (s === 6) return 4;
+    if (s === 23 || s === 3 || s === 5 || s === 7) return 5;
+    if (s === 16) return 6;
+    if (s === 17) return 7;
+    const posOrder = { QB: 1, RB: 2, WR: 3, TE: 4, FLEX: 5, 'D/ST': 6, DEF: 6, K: 7 };
+    return posOrder[p.pos] || 8;
+  };
+
+  const starterSlotLabel = (p) => {
+    if (p.slotId === 23 || p.slotId === 3 || p.slotId === 5 || p.slotId === 7) return 'FLEX';
+    return p.pos;
+  };
+
+  const fmtPlayer = (p, isStarter = false) => {
     const inj = p.status ? ` <span style="color:#f87171; font-size:0.75rem;">[${p.status}]</span>` : '';
     const highlight = q && p.name.toLowerCase().includes(q)
       ? 'background:rgba(56,189,248,0.22); border-radius:4px; padding:0 4px;'
       : '';
-    return `<div style="font-size:0.84rem; padding:2px 0; ${highlight}"><span style="color:#94a3b8; display:inline-block; width:36px;">${p.pos}</span> ${p.name.replace(/</g, '&lt;')} <span style="color:#64748b; font-size:0.76rem;">(${p.nflTeam})</span>${inj}</div>`;
+    const lbl = isStarter ? starterSlotLabel(p) : p.pos;
+    return `<div style="font-size:0.84rem; padding:2px 0; ${highlight}"><span style="color:#94a3b8; display:inline-block; width:40px;">${lbl}</span> ${p.name.replace(/</g, '&lt;')} <span style="color:#64748b; font-size:0.76rem;">(${p.nflTeam})</span>${inj}</div>`;
   };
 
   const filtered = teams.filter(t => {
@@ -299,7 +318,7 @@ function renderLeagueTeams() {
         ${t.record ? `<span style="font-size:0.78rem; color:#38bdf8; font-weight:600;">${t.record}</span>` : ''}
       </div>
       <div style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; color:#38bdf8; margin-bottom:4px;">Starters (${(t.starters || []).length})</div>
-      <div style="margin-bottom:8px;">${(t.starters || []).map(fmtPlayer).join('') || '<div class="muted-note">None</div>'}</div>
+      <div style="margin-bottom:8px;">${[...(t.starters || [])].sort((a, b) => starterSlotRank(a) - starterSlotRank(b)).map(p => fmtPlayer(p, true)).join('') || '<div class="muted-note">None</div>'}</div>
       <div style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; color:#f59e0b; margin-bottom:4px;">Bench (${(t.bench || []).length})</div>
       <div>${(t.bench || []).map(fmtPlayer).join('') || '<div class="muted-note">None</div>'}</div>
       ${(t.ir || []).length ? `<div style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; color:#ef4444; margin:8px 0 4px;">IR (${t.ir.length})</div><div>${t.ir.map(fmtPlayer).join('')}</div>` : ''}
