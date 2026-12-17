@@ -1268,6 +1268,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 // LEAGUE_CLICK_AND_DRAFT_END
 
+
+
 // STEP12_CONFIRM_AND_RECAP_START
 function injectPasteRecapBox() {
   const filmPanel = document.getElementById('tab-film');
@@ -1330,7 +1332,6 @@ function injectPasteRecapBox() {
         pickInRound = 0;
         continue;
       }
-
       if (/^(NO\.|Player|Team|Pick|Overall)$/i.test(line)) continue;
 
       const lower = line.toLowerCase();
@@ -1357,7 +1358,6 @@ function injectPasteRecapBox() {
         }
       }
 
-      // Capture compact rival pick lines when a player+position pattern appears
       if (posRegex.test(line) && !isMyTeamLine && line.length > 4 && line.length < 80) {
         const nextLine = lines[i + 1] || '';
         const ownerTag = nextLine && !posRegex.test(nextLine) && !/^Round\s+\d+/i.test(nextLine) && !/^\d+$/.test(nextLine) ? ` - ${nextLine}` : '';
@@ -1422,6 +1422,23 @@ function injectClarifyActionBar() {
 
   thread.parentElement.insertBefore(bar, thread.nextSibling);
 
+  const confirmedTag = document.createElement('div');
+  confirmedTag.id = 'ffConfirmedTag';
+  confirmedTag.style.cssText = 'display:none; margin-top:8px; font-size:0.8rem; color:#4ade80;';
+  confirmedTag.innerHTML = '✓ Roster confirmed · <a href="#" id="ffReopenIssueLink" style="color:#94a3b8; text-decoration:underline;">Report an issue</a>';
+  bar.parentElement.insertBefore(confirmedTag, bar.nextSibling);
+
+  let ffRosterConfirmed = false;
+
+  document.getElementById('ffReopenIssueLink').addEventListener('click', (e) => {
+    e.preventDefault();
+    ffRosterConfirmed = false;
+    confirmedTag.style.display = 'none';
+    bar.style.display = 'block';
+    document.getElementById('ffFixBox').style.display = 'block';
+    document.getElementById('ffFixInput')?.focus();
+  });
+
   const sendViaFollowup = (msg) => {
     const input = document.getElementById('followupInput');
     const sendBtn = document.getElementById('sendFollowupBtn');
@@ -1432,13 +1449,15 @@ function injectClarifyActionBar() {
   };
 
   document.getElementById('ffConfirmCheckBtn').addEventListener('click', () => {
+    ffRosterConfirmed = true;
     bar.style.display = 'none';
+    document.getElementById('ffFixBox').style.display = 'none';
+    confirmedTag.style.display = 'block';
     sendViaFollowup('Confirmed: the roster and league details are complete and accurate. Keep the exact same objective grading criteria (do not inflate or deflate the grade just for confirming) and present the final clean breakdown without asking more clarifying questions.');
   });
 
   document.getElementById('ffRejectXBtn').addEventListener('click', () => {
-    const fixBox = document.getElementById('ffFixBox');
-    fixBox.style.display = 'block';
+    document.getElementById('ffFixBox').style.display = 'block';
     document.getElementById('ffFixInput')?.focus();
   });
 
@@ -1460,20 +1479,157 @@ function injectClarifyActionBar() {
     }
   });
 
-  // Automatically show the ✓ / ✕ bar whenever a new AI message appears in the thread
+  const resetConfirmState = () => {
+    ffRosterConfirmed = false;
+    bar.style.display = 'none';
+    document.getElementById('ffFixBox').style.display = 'none';
+    confirmedTag.style.display = 'none';
+  };
+  document.getElementById('resetChatBtn')?.addEventListener('click', resetConfirmState);
+  document.getElementById('analyzeDraftBtn')?.addEventListener('click', resetConfirmState);
+
   const obs = new MutationObserver(() => {
     const msgs = thread.querySelectorAll('.chat-msg');
-    if (msgs.length > 0) {
+    if (msgs.length > 0 && !ffRosterConfirmed) {
       bar.style.display = 'block';
-    } else {
+    } else if (msgs.length === 0) {
       bar.style.display = 'none';
     }
   });
   obs.observe(thread, { childList: true });
 }
+// STEP12_CONFIRM_AND_RECAP_END
+
+// INSPECTOR_STAY_IN_TAB_START
+function initInPlaceInspectorModal() {
+  const card = document.getElementById('inspectorCard');
+  if (!card || document.getElementById('ffInspectorBackdrop')) return;
+
+  // Save inline home slot inside #tab-wire so Wire tab stays identical
+  const homeAnchor = document.createComment('ff-inspector-home');
+  card.parentNode.insertBefore(homeAnchor, card);
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'ffInspectorBackdrop';
+  backdrop.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); backdrop-filter:blur(2px); z-index:9998;';
+  document.body.appendChild(backdrop);
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #inspectorCard.ff-inspector-modal {
+      position: fixed !important;
+      top: 50% !important;
+      left: 50% !important;
+      transform: translate(-50%, -50%) !important;
+      width: min(94vw, 780px) !important;
+      max-height: 86vh !important;
+      overflow-y: auto !important;
+      z-index: 9999 !important;
+      margin: 0 !important;
+      border: 1px solid #475569 !important;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72) !important;
+    }
+  `;
+  document.head.appendChild(style);
+
+  const origScrollIntoView = card.scrollIntoView ? card.scrollIntoView.bind(card) : null;
+  let isModalOpen = false;
+  let savedScrollY = 0;
+
+  const activeTabName = () => document.querySelector('.tab.active')?.dataset?.tab || 'wire';
+
+  const openAsModal = () => {
+    if (isModalOpen) return;
+    isModalOpen = true;
+    savedScrollY = window.scrollY;
+    card.scrollIntoView = () => {};
+    card.classList.add('ff-inspector-modal');
+    document.body.appendChild(card);
+    backdrop.style.display = 'block';
+  };
+
+  const dockBackInline = () => {
+    if (!isModalOpen) return;
+    isModalOpen = false;
+    backdrop.style.display = 'none';
+    card.classList.remove('ff-inspector-modal');
+    if (homeAnchor.parentNode) {
+      homeAnchor.parentNode.insertBefore(card, homeAnchor.nextSibling);
+    }
+    if (origScrollIntoView) card.scrollIntoView = origScrollIntoView;
+  };
+
+  const closeModal = () => {
+    card.classList.add('hidden');
+    dockBackInline();
+  };
+
+  backdrop.addEventListener('click', closeModal);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isModalOpen) closeModal();
+  });
+
+  // Guard clicks originating inside #leagueTeamsGrid so nothing drags you back to 32-Team Wire
+  window.__ffBlockWireJumpUntil = 0;
+  let returnTab = null;
+
+  document.addEventListener('click', (e) => {
+    // Allow manual clicks on any tab button and dock inspector back cleanly
+    const tabBtn = e.target.closest?.('.tab');
+    if (tabBtn) {
+      if (!e.isTrusted && tabBtn.dataset.tab === 'wire' && Date.now() < window.__ffBlockWireJumpUntil) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (e.isTrusted && isModalOpen) {
+        closeModal();
+      }
+      return;
+    }
+
+    // Click inside League Teams player grid
+    if (e.target.closest?.('#leagueTeamsGrid')) {
+      const cur = activeTabName();
+      if (cur !== 'wire') {
+        returnTab = cur;
+        window.__ffBlockWireJumpUntil = Date.now() + 1500;
+        savedScrollY = window.scrollY;
+        card.scrollIntoView = () => {};
+
+        // If any handler toggled .active directly to #tab-wire instead of calling .click(), snap back instantly
+        setTimeout(() => {
+          if (returnTab && activeTabName() === 'wire' && Date.now() < window.__ffBlockWireJumpUntil) {
+            document.querySelectorAll('.tab, .panel').forEach(el => el.classList.remove('active'));
+            document.querySelector(`.tab[data-tab="${returnTab}"]`)?.classList.add('active');
+            document.getElementById(`tab-${returnTab}`)?.classList.add('active');
+            window.scrollTo({ top: savedScrollY, behavior: 'instant' });
+          }
+          if (!isModalOpen && origScrollIntoView && card.classList.contains('hidden')) {
+            card.scrollIntoView = origScrollIntoView;
+          }
+        }, 0);
+      }
+    }
+  }, true);
+
+  // Watch #inspectorCard hidden class: modal on non-Wire tabs, inline on 32-Team Wire
+  const classObs = new MutationObserver(() => {
+    const isHidden = card.classList.contains('hidden');
+    if (!isHidden) {
+      if (activeTabName() !== 'wire' || (returnTab && Date.now() < window.__ffBlockWireJumpUntil)) {
+        openAsModal();
+      }
+    } else if (isModalOpen) {
+      dockBackInline();
+    }
+  });
+  classObs.observe(card, { attributes: true, attributeFilter: ['class'] });
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   injectPasteRecapBox();
   injectClarifyActionBar();
+  initInPlaceInspectorModal();
 });
-// STEP12_CONFIRM_AND_RECAP_END
+// INSPECTOR_STAY_IN_TAB_END
