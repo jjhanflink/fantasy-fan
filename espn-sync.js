@@ -372,6 +372,8 @@ function openEspnFaInspector(fa) {
   inspectPlayer(resolvedObj);
 }
 
+
+
 // PLATFORM_RULES_PATCH_START
 window.PLATFORM_RULES = {
   ESPN: {
@@ -450,6 +452,31 @@ window.PLATFORM_RULES = {
   }
 };
 
+window.__ffSelectedWeekByPlayer = window.__ffSelectedWeekByPlayer || {};
+
+function installWkRowStyles() {
+  if (document.getElementById('ff-wk-row-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'ff-wk-row-styles';
+  style.textContent = `
+    .ff-wk-row:hover, .espn-dst-wk-row:hover {
+      background: rgba(148, 163, 184, 0.10);
+    }
+    .ff-wk-row.is-selected, .espn-dst-wk-row.is-selected {
+      background: rgba(56, 189, 248, 0.16) !important;
+      box-shadow: inset 3px 0 0 #38bdf8;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function fmtScore(n) {
+  if (typeof n !== 'number' || Number.isNaN(n)) return '—';
+  if (Object.is(n, -0) || Math.abs(n) < 0.0005) n = 0;
+  const r1 = Math.round(n * 10) / 10;
+  return Math.abs(n - r1) > 0.005 ? n.toFixed(2) : n.toFixed(1);
+}
+
 function getActivePlatformKey() {
   const activeBtn = document.querySelector('.plat-btn.active');
   const fromDom = activeBtn?.dataset?.platform;
@@ -466,6 +493,24 @@ function getRecMultiplier(format) {
   if (format === 'PPR') return 1.0;
   if (format === 'Half-PPR') return 0.5;
   return 0.0;
+}
+
+function findEspnOwner(name, pos, teamAbbr) {
+  const taken = window.espnTakenMap || {};
+  const lower = (name || '').trim().toLowerCase();
+  if (taken[lower]) return taken[lower];
+  if (pos === 'DEF' || pos === 'D/ST') {
+    const stripped = lower.replace(/\s*d\/st$/i, '').trim();
+    const parts = stripped.split(/\s+/);
+    const nick = parts[parts.length - 1];
+    return taken[stripped] || taken[nick] || taken[`${nick} d/st`] || taken[(teamAbbr || '').toLowerCase()] || null;
+  }
+  const clean = lower.replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+  const hit = Object.entries(taken).find(([k]) => {
+    const ck = k.replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+    return ck && ck === clean;
+  });
+  return hit ? hit[1] : null;
 }
 
 function updateScoringGuideForPlatform() {
@@ -514,6 +559,57 @@ function updateScoringGuideForPlatform() {
   `;
 }
 
+function renderWeeklyBreakdownTable(weekObj) {
+  const esc = (v) => String(v ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rows = weekObj.rows || [];
+  const rowsHtml = rows.map(r => {
+    const scoreVal = typeof r.score === 'number' ? r.score : 0;
+    const scoreColor = scoreVal < 0 ? '#f87171' : (scoreVal > 0 ? '#4ade80' : '#94a3b8');
+    return `
+      <tr style="border-bottom:1px solid rgba(148,163,184,0.12);">
+        <td style="padding:7px 8px; color:#e2e8f0;">${esc(r.label)}</td>
+        <td style="padding:7px 8px; text-align:right; color:#94a3b8;">${esc(r.ptsPer)}</td>
+        <td style="padding:7px 8px; text-align:right; color:#cbd5e1;">${esc(r.count)}</td>
+        <td style="padding:7px 8px; text-align:right; font-weight:600; color:${scoreColor};">${fmtScore(scoreVal)}</td>
+      </tr>`;
+  }).join('');
+
+  const metaBits = [];
+  if (weekObj.pointsAllowed != null) metaBits.push(`${weekObj.pointsAllowed} PA`);
+  if (weekObj.yardsAllowed != null) metaBits.push(`${weekObj.yardsAllowed} Yds Allowed`);
+  const metaLine = metaBits.length ? ` · ${metaBits.join(' · ')}` : '';
+  const totalVal = typeof weekObj.total === 'number' ? weekObj.total : 0;
+
+  return `
+    <div style="background:#111317; border:1px solid #334155; border-radius:10px; padding:12px; margin-top:6px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+        <strong style="color:#f8fafc;">Week ${weekObj.week} Breakdown${metaLine}</strong>
+        <span style="font-size:0.74rem; color:#94a3b8;">${esc(weekObj.source)}</span>
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:0.86rem;">
+        <thead>
+          <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:0.74rem; letter-spacing:0.04em; text-transform:uppercase;">
+            <th style="text-align:left; padding:6px 8px;">Scoring Category</th>
+            <th style="text-align:right; padding:6px 8px;">Pts Per</th>
+            <th style="text-align:right; padding:6px 8px;">#</th>
+            <th style="text-align:right; padding:6px 8px;">Score</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml || '<tr><td colspan="4" style="padding:8px; color:#94a3b8;">No scoring events recorded (Active).</td></tr>'}</tbody>
+        <tfoot>
+          <tr style="border-top:2px solid #475569; font-weight:700;">
+            <td colspan="3" style="padding:8px; color:#f8fafc;">TOTAL</td>
+            <td style="padding:8px; text-align:right; color:${totalVal < 0 ? '#f87171' : '#38bdf8'};">${fmtScore(totalVal)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>`;
+}
+
+function renderDstBreakdownTable(weekObj) {
+  return renderWeeklyBreakdownTable(weekObj);
+}
+
 function computeDstForPlatform(weekNum, s, rules) {
   if (!s) return null;
   const d = rules.dst;
@@ -523,7 +619,7 @@ function computeDstForPlatform(weekNum, s, rules) {
   const rows = [];
   const pushRow = (label, ptsPer, count) => {
     if (!count || !ptsPer) return;
-    rows.push({ label, ptsPer, count, score: Number((ptsPer * count).toFixed(1)) });
+    rows.push({ label, ptsPer, count, score: Number((ptsPer * count).toFixed(2)) });
   };
 
   const ints = Number(s.int || 0);
@@ -575,7 +671,7 @@ function computeDstForPlatform(weekNum, s, rules) {
     }
   }
 
-  const total = Number(rows.reduce((sum, r) => sum + r.score, 0).toFixed(1));
+  const total = Number(rows.reduce((sum, r) => sum + r.score, 0).toFixed(2));
   return {
     week: weekNum,
     source: d.sourceLabel,
@@ -586,52 +682,8 @@ function computeDstForPlatform(weekNum, s, rules) {
   };
 }
 
-function renderDstBreakdownTable(weekObj) {
-  const esc = (v) => String(v ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const fmt = (n) => (typeof n === 'number' ? n.toFixed(1) : '—');
-  const rowsHtml = (weekObj.rows || []).map(r => {
-    const scoreColor = r.score < 0 ? '#f87171' : (r.score > 0 ? '#4ade80' : '#94a3b8');
-    return `
-      <tr style="border-bottom:1px solid rgba(148,163,184,0.12);">
-        <td style="padding:7px 8px; color:#e2e8f0;">${esc(r.label)}</td>
-        <td style="padding:7px 8px; text-align:right; color:#94a3b8;">${esc(r.ptsPer)}</td>
-        <td style="padding:7px 8px; text-align:right; color:#cbd5e1;">${esc(r.count)}</td>
-        <td style="padding:7px 8px; text-align:right; font-weight:600; color:${scoreColor};">${fmt(r.score)}</td>
-      </tr>`;
-  }).join('');
-
-  const metaBits = [];
-  if (weekObj.pointsAllowed != null) metaBits.push(`${weekObj.pointsAllowed} PA`);
-  if (weekObj.yardsAllowed != null) metaBits.push(`${weekObj.yardsAllowed} Yds Allowed`);
-  const metaLine = metaBits.length ? ` · ${metaBits.join(' · ')}` : '';
-
-  return `
-    <div style="background:#111317; border:1px solid #334155; border-radius:10px; padding:12px; margin-top:6px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
-        <strong style="color:#f8fafc;">Week ${weekObj.week} Breakdown${metaLine}</strong>
-        <span style="font-size:0.74rem; color:#94a3b8;">${esc(weekObj.source)}</span>
-      </div>
-      <table style="width:100%; border-collapse:collapse; font-size:0.86rem;">
-        <thead>
-          <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:0.74rem; letter-spacing:0.04em; text-transform:uppercase;">
-            <th style="text-align:left; padding:6px 8px;">Scoring Category</th>
-            <th style="text-align:right; padding:6px 8px;">Pts Per</th>
-            <th style="text-align:right; padding:6px 8px;">#</th>
-            <th style="text-align:right; padding:6px 8px;">Score</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml || '<tr><td colspan="4" style="padding:8px; color:#94a3b8;">No scoring events recorded.</td></tr>'}</tbody>
-        <tfoot>
-          <tr style="border-top:2px solid #475569; font-weight:700;">
-            <td colspan="3" style="padding:8px; color:#f8fafc;">TOTAL</td>
-            <td style="padding:8px; text-align:right; color:${weekObj.total < 0 ? '#f87171' : '#38bdf8'};">${fmt(weekObj.total)}</td>
-          </tr>
-        </tfoot>
-      </table>
-    </div>`;
-}
-
 async function inspectDstByPlatform(playerObj) {
+  installWkRowStyles();
   window.__ffLastInspected = playerObj;
   const rules = getActiveRules();
   const card = document.getElementById('inspectorCard');
@@ -698,21 +750,24 @@ async function inspectDstByPlatform(playerObj) {
   const computedTotal = Number(weekNums.reduce((sum, w) => sum + mergedWeeks[w].total, 0).toFixed(1));
   const totalPts = officialSeasonTotal != null ? officialSeasonTotal : computedTotal;
   const ppg = Number((totalPts / weekNums.length).toFixed(1));
-  const latestWeek = weekNums[weekNums.length - 1];
-  const owner = (window.espnTakenMap || {})[teamAbbr.toLowerCase()] ||
-                Object.entries(window.espnTakenMap || {}).find(([k]) => k.includes(displayName.toLowerCase().replace(' d/st', '').trim()))?.[1];
+
+  const selKey = `dst_${teamAbbr}_${displayName}`.toLowerCase();
+  const savedWk = window.__ffSelectedWeekByPlayer[selKey];
+  const initialWeek = weekNums.includes(savedWk) ? savedWk : weekNums[weekNums.length - 1];
+  const owner = findEspnOwner(displayName, 'D/ST', teamAbbr);
 
   const rowsHtml = weekNums.map(wk => {
     const w = mergedWeeks[wk];
     const badgeColor = w.total < 0 ? '#f87171' : (w.total >= 10 ? '#4ade80' : '#f8fafc');
     const summaryBits = w.rows
       .filter(r => r.score !== 0 || /points allowed|yards allowed/i.test(r.label))
-      .map(r => `${r.label}: ${r.count} (${r.score > 0 ? '+' : ''}${r.score})`)
+      .map(r => `${r.label}: ${r.count} (${r.score > 0 ? '+' : ''}${fmtScore(r.score)})`)
       .join(' · ');
+    const selCls = wk === initialWeek ? ' is-selected' : '';
     return `
-      <tr class="espn-dst-wk-row" data-wk="${wk}" style="cursor:pointer; border-bottom:1px solid rgba(148,163,184,0.14);">
+      <tr class="espn-dst-wk-row${selCls}" data-wk="${wk}" style="cursor:pointer; border-bottom:1px solid rgba(148,163,184,0.14);">
         <td style="padding:7px 8px; font-weight:600; white-space:nowrap;">Week ${wk}</td>
-        <td style="padding:7px 8px; font-weight:700; color:${badgeColor}; text-align:right; white-space:nowrap;">${w.total.toFixed(1)}</td>
+        <td style="padding:7px 8px; font-weight:700; color:${badgeColor}; text-align:right; white-space:nowrap;">${fmtScore(w.total)}</td>
         <td style="padding:7px 8px; font-size:0.82rem; color:#cbd5e1;">${summaryBits.replace(/</g, '&lt;')}</td>
       </tr>`;
   }).join('');
@@ -725,7 +780,7 @@ async function inspectDstByPlatform(playerObj) {
     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:12px;">
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">${season} Total (${rules.key})</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${totalPts.toFixed(1)} pts</div>
+        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${fmtScore(totalPts)} pts</div>
       </div>
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Points Per Game</div>
@@ -737,7 +792,7 @@ async function inspectDstByPlatform(playerObj) {
       </div>
     </div>
     <div class="muted-note" style="font-size:0.8rem; margin-bottom:6px;">Click any week row below to view its ${rules.key} scoring category breakdown (toggle ESPN / Sleeper at top to compare):</div>
-    <div id="dstDetailCardHost">${renderDstBreakdownTable(mergedWeeks[latestWeek])}</div>
+    <div id="dstDetailCardHost">${renderWeeklyBreakdownTable(mergedWeeks[initialWeek])}</div>
     <table style="width:100%; border-collapse:collapse; margin-top:12px; font-size:0.88rem;">
       <thead>
         <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:0.74rem; text-transform:uppercase;">
@@ -755,23 +810,31 @@ async function inspectDstByPlatform(playerObj) {
       const wk = Number(tr.dataset.wk);
       const host = document.getElementById('dstDetailCardHost');
       if (host && mergedWeeks[wk]) {
-        host.innerHTML = renderDstBreakdownTable(mergedWeeks[wk]);
+        window.__ffSelectedWeekByPlayer[selKey] = wk;
+        bodyEl.querySelectorAll('.espn-dst-wk-row').forEach(el => el.classList.remove('is-selected'));
+        tr.classList.add('is-selected');
+        host.innerHTML = renderWeeklyBreakdownTable(mergedWeeks[wk]);
       }
     });
   });
 }
 
-function calcSkillOrKickerPoints(s, pos, format, rules) {
-  if (!s) return { pts: 0, lines: [] };
-  const recMult = getRecMultiplier(format);
-  let pts = 0;
-  const lines = [];
+function calcSkillOrKickerBreakdown(weekNum, s, pos, format, rules) {
+  if (!s) return { week: weekNum, source: `${rules.label} · ${format}`, total: 0, rows: [], summary: 'Active (0 recorded stats)' };
 
-  const add = (val, weight, label) => {
-    if (!val) return;
-    const p = val * weight;
-    pts += p;
-    if (label) lines.push(`${label} (${p >= 0 ? '+' : ''}${p.toFixed(1)})`);
+  const recMult = getRecMultiplier(format);
+  const posRows = [];
+  const negRows = [];
+  const summaryParts = [];
+
+  const pushStat = (label, ptsPer, count, summaryText, showZeroWeight = false) => {
+    if (!count) return;
+    if (!ptsPer && !showZeroWeight) return;
+    const rawScore = Number((count * ptsPer).toFixed(2));
+    const entry = { label, ptsPer, count, score: rawScore };
+    if (rawScore < 0 || ptsPer < 0) negRows.push(entry);
+    else posRows.push(entry);
+    if (summaryText) summaryParts.push(summaryText);
   };
 
   if (pos === 'K') {
@@ -784,35 +847,71 @@ function calcSkillOrKickerPoints(s, pos, format, rules) {
     const accounted = fg0_39 + fg40_49 + fg50_59 + fg60p + fg50pOnly;
     const unbucketed = Math.max(0, fgTotal - accounted);
 
-    add(fg0_39 + unbucketed, rules.kicking.fg0_39, (fg0_39 + unbucketed) ? `${fg0_39 + unbucketed} FG 0-39` : '');
-    add(fg40_49, rules.kicking.fg40_49, fg40_49 ? `${fg40_49} FG 40-49` : '');
-    add(fg50_59 + fg50pOnly, rules.kicking.fg50_59, (fg50_59 + fg50pOnly) ? `${fg50_59 + fg50pOnly} FG 50-59` : '');
-    add(fg60p, rules.kicking.fg60p, fg60p ? `${fg60p} FG 60+` : '');
-    add(Number(s.fgmiss || 0), rules.kicking.fgMiss, Number(s.fgmiss || 0) ? `${s.fgmiss} FG Miss` : '');
-    add(Number(s.xpm || 0), rules.kicking.xpm, Number(s.xpm || 0) ? `${s.xpm} PAT` : '');
-    add(Number(s.xpmiss || 0), rules.kicking.xpMiss, Number(s.xpmiss || 0) ? `${s.xpmiss} PAT Miss` : '');
+    const fgShort = fg0_39 + unbucketed;
+    const fg50s = fg50_59 + fg50pOnly;
+
+    pushStat('FG Made (0-39 yds)', rules.kicking.fg0_39, fgShort, fgShort ? `${fgShort} FG 0-39` : '');
+    pushStat('FG Made (40-49 yds)', rules.kicking.fg40_49, fg40_49, fg40_49 ? `${fg40_49} FG 40-49` : '');
+    pushStat('FG Made (50-59 yds)', rules.kicking.fg50_59, fg50s, fg50s ? `${fg50s} FG 50-59` : '');
+    pushStat('FG Made (60+ yds)', rules.kicking.fg60p, fg60p, fg60p ? `${fg60p} FG 60+` : '');
+    pushStat('Extra Point Made (PAT)', rules.kicking.xpm, Number(s.xpm || 0), s.xpm ? `${s.xpm} PAT` : '');
+    pushStat('FG Missed', rules.kicking.fgMiss, Number(s.fgmiss || 0), s.fgmiss ? `${s.fgmiss} FG Miss` : '');
+    pushStat('Extra Point Missed', rules.kicking.xpMiss, Number(s.xpmiss || 0), s.xpmiss ? `${s.xpmiss} PAT Miss` : '', true);
   } else {
-    add(Number(s.pass_yd || 0), rules.passing.yd, Number(s.pass_yd || 0) ? `${s.pass_yd} PASS YDS` : '');
-    add(Number(s.pass_td || 0), rules.passing.td, Number(s.pass_td || 0) ? `${s.pass_td} PASS TD` : '');
-    add(Number(s.pass_int || 0), rules.passing.int, Number(s.pass_int || 0) ? `${s.pass_int} INT` : '');
-    add(Number(s.pass_2pt || 0), rules.passing.twoPt, Number(s.pass_2pt || 0) ? `${s.pass_2pt} 2PT PASS` : '');
+    const passYd = Number(s.pass_yd || 0);
+    const passTd = Number(s.pass_td || 0);
+    const passInt = Number(s.pass_int || 0);
+    const pass2 = Number(s.pass_2pt || 0);
 
-    add(Number(s.rush_yd || 0), rules.rushing.yd, Number(s.rush_yd || 0) ? `${s.rush_att || 0} CAR / ${s.rush_yd} RUSH YDS` : '');
-    add(Number(s.rush_td || 0), rules.rushing.td, Number(s.rush_td || 0) ? `${s.rush_td} RUSH TD` : '');
-    add(Number(s.rush_2pt || 0), rules.rushing.twoPt, Number(s.rush_2pt || 0) ? `${s.rush_2pt} 2PT RUSH` : '');
+    const rushYd = Number(s.rush_yd || 0);
+    const rushAtt = Number(s.rush_att || 0);
+    const rushTd = Number(s.rush_td || 0);
+    const rush2 = Number(s.rush_2pt || 0);
 
-    add(Number(s.rec || 0), recMult, Number(s.rec || 0) ? `${s.rec}/${s.rec_tgt || s.rec} REC` : '');
-    add(Number(s.rec_yd || 0), rules.receiving.yd, Number(s.rec_yd || 0) ? `${s.rec_yd} REC YDS` : '');
-    add(Number(s.rec_td || 0), rules.receiving.td, Number(s.rec_td || 0) ? `${s.rec_td} REC TD` : '');
-    add(Number(s.rec_2pt || 0), rules.receiving.twoPt, Number(s.rec_2pt || 0) ? `${s.rec_2pt} 2PT REC` : '');
+    const rec = Number(s.rec || 0);
+    const recTgt = Number(s.rec_tgt || 0);
+    const recYd = Number(s.rec_yd || 0);
+    const recTd = Number(s.rec_td || 0);
+    const rec2 = Number(s.rec_2pt || 0);
 
-    add(Number(s.fum_lost || 0), rules.misc.fumLost, Number(s.fum_lost || 0) ? `${s.fum_lost} FUM LOST` : '');
+    const fumLost = Number(s.fum_lost || 0);
+
+    const passLbl = s.pass_att ? `Passing Yards (${s.pass_cmp || 0}/${s.pass_att})` : 'Passing Yards';
+    const rushLbl = rushAtt ? `Rushing Yards (${rushAtt} car)` : 'Rushing Yards';
+    const recLbl = recTgt ? `Receptions (${rec}/${recTgt} tgt)` : 'Receptions';
+
+    pushStat(passLbl, rules.passing.yd, passYd, passYd ? `${passYd} PASS YDS` : '');
+    pushStat('Passing TD', rules.passing.td, passTd, passTd ? `${passTd} PASS TD` : '');
+    pushStat('2-pt Passing Conversion', rules.passing.twoPt, pass2, pass2 ? `${pass2} 2PT PASS` : '');
+
+    pushStat(rushLbl, rules.rushing.yd, rushYd, rushYd ? `${rushAtt ? rushAtt + ' CAR, ' : ''}${rushYd} RUSH YDS` : '');
+    pushStat('Rushing TD', rules.rushing.td, rushTd, rushTd ? `${rushTd} RUSH TD` : '');
+    pushStat('2-pt Rushing Conversion', rules.rushing.twoPt, rush2, rush2 ? `${rush2} 2PT RUSH` : '');
+
+    pushStat(recLbl, recMult, rec, rec ? `${recTgt ? rec + '/' + recTgt : rec} REC` : '', true);
+    pushStat('Receiving Yards', rules.receiving.yd, recYd, recYd ? `${recYd} REC YDS` : '');
+    pushStat('Receiving TD', rules.receiving.td, recTd, recTd ? `${recTd} REC TD` : '');
+    pushStat('2-pt Receiving Conversion', rules.receiving.twoPt, rec2, rec2 ? `${rec2} 2PT REC` : '');
+
+    pushStat('Interception Thrown', rules.passing.int, passInt, passInt ? `${passInt} INT` : '');
+    pushStat('Fumbles Lost', rules.misc.fumLost, fumLost, fumLost ? `${fumLost} FUM LOST` : '');
   }
 
-  return { pts: Number(pts.toFixed(1)), lines };
+  const rows = [...posRows, ...negRows];
+  const total = Number(rows.reduce((sum, r) => sum + r.score, 0).toFixed(2));
+  const sourceLabel = pos === 'K' ? `${rules.label} · Kicking` : `${rules.label} · ${format === 'PPR' ? 'Full PPR' : format}`;
+
+  return {
+    week: weekNum,
+    source: sourceLabel,
+    total,
+    rows,
+    summary: summaryParts.join(', ') || 'Active (0 recorded stats)'
+  };
 }
 
 async function inspectOffenseOrKickerByPlatform(playerObj) {
+  installWkRowStyles();
   window.__ffLastInspected = playerObj;
   const rules = getActiveRules();
   const scoringEl = document.getElementById('scoringSelect');
@@ -827,8 +926,16 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
   let resolved = { ...playerObj };
   let playerId = resolved.id;
   if ((!playerId || !cachedPlayersMap[playerId]) && typeof cachedPlayersMap === 'object' && cachedPlayersMap) {
+    const allPlayers = Object.values(cachedPlayersMap);
     const targetName = (resolved.name || '').trim().toLowerCase();
-    const found = Object.values(cachedPlayersMap).find(p => (p.name || '').trim().toLowerCase() === targetName);
+    let found = allPlayers.find(p => (p.name || '').trim().toLowerCase() === targetName);
+    if (!found) {
+      const cleanTarget = targetName.replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+      found = allPlayers.find(p => {
+        const cp = (p.name || '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+        return cp && cp === cleanTarget;
+      });
+    }
     if (found) {
       resolved = { ...found, ...resolved, id: found.id };
       playerId = found.id;
@@ -843,7 +950,7 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
   bodyEl.innerHTML = `<span class="muted-note">Loading ${season} weekly stats under ${rules.label} (${format})...</span>`;
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
-  const weekRows = [];
+  const weeksMap = {};
   if (typeof getSleeperWeekStats === 'function' && playerId) {
     const tasks = [];
     for (let wk = 1; wk <= 18; wk++) {
@@ -854,8 +961,7 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
             if (!s) return;
             const played = s.gp === 1 || s.gms_active === 1 || s.pass_att || s.rush_att || s.rec_tgt || s.fgm || s.xpm || s.fgmiss || s.xpmiss;
             if (!played) return;
-            const calc = calcSkillOrKickerPoints(s, pos, format, rules);
-            weekRows.push({ wk, pts: calc.pts, text: calc.lines.join(', ') || 'Active (0 pts)' });
+            weeksMap[wk] = calcSkillOrKickerBreakdown(wk, s, pos, format, rules);
           })
           .catch(() => {})
       );
@@ -863,9 +969,14 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
     await Promise.all(tasks);
   }
 
-  weekRows.sort((a, b) => a.wk - b.wk);
-  const totalPts = Number(weekRows.reduce((sum, r) => sum + r.pts, 0).toFixed(1));
-  const ppg = weekRows.length ? Number((totalPts / weekRows.length).toFixed(1)) : 0;
+  const weekNums = Object.keys(weeksMap).map(Number).sort((a, b) => a - b);
+  const totalPts = Number(weekNums.reduce((sum, w) => sum + weeksMap[w].total, 0).toFixed(2));
+  const ppg = weekNums.length ? Number((totalPts / weekNums.length).toFixed(1)) : 0;
+
+  const selKey = `${pos}_${team}_${resolved.name}`.toLowerCase();
+  const savedWk = window.__ffSelectedWeekByPlayer[selKey];
+  const initialWeek = weekNums.includes(savedWk) ? savedWk : (weekNums.length ? weekNums[weekNums.length - 1] : null);
+  const owner = findEspnOwner(resolved.name, pos, team);
 
   const fmtBtn = (f, lbl) => {
     const active = format === f;
@@ -873,49 +984,59 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
   };
 
   const ruleTag = pos === 'QB'
-    ? `Pass INT: ${rules.passing.int} · Pass TD: +${rules.passing.td}`
+    ? `Pass INT: ${rules.passing.int} · Pass TD: +${rules.passing.td} · 1 pt/25 pass yds`
     : (pos === 'K'
-      ? `60+ FG: +${rules.kicking.fg60p} · PAT Miss: ${rules.kicking.xpMiss}`
+      ? `60+ FG: +${rules.kicking.fg60p} · PAT Miss: ${rules.kicking.xpMiss} · FG Miss: ${rules.kicking.fgMiss}`
       : `Rec: ${getRecMultiplier(format)} · Fum Lost: ${rules.misc.fumLost}`);
 
-  const trs = weekRows.map(r => `
-    <tr style="border-bottom:1px solid rgba(148,163,184,0.14);">
-      <td style="padding:6px 8px; font-weight:600; white-space:nowrap;">Week ${r.wk}</td>
-      <td style="padding:6px 8px; text-align:right; font-weight:700; color:#f8fafc; white-space:nowrap;">${r.pts.toFixed(1)}</td>
-      <td style="padding:6px 8px; font-size:0.82rem; color:#cbd5e1;">${r.text.replace(/</g, '&lt;')}</td>
-    </tr>
-  `).join('');
+  const trs = weekNums.map(wk => {
+    const w = weeksMap[wk];
+    const scoreColor = w.total < 0 ? '#f87171' : (w.total >= 15 ? '#4ade80' : '#f8fafc');
+    const selCls = wk === initialWeek ? ' is-selected' : '';
+    return `
+      <tr class="ff-wk-row${selCls}" data-wk="${wk}" style="cursor:pointer; border-bottom:1px solid rgba(148,163,184,0.14);">
+        <td style="padding:7px 8px; font-weight:600; white-space:nowrap;">Week ${wk}</td>
+        <td style="padding:7px 8px; text-align:right; font-weight:700; color:${scoreColor}; white-space:nowrap;">${fmtScore(w.total)}</td>
+        <td style="padding:7px 8px; font-size:0.82rem; color:#cbd5e1;">${w.summary.replace(/</g, '&lt;')}</td>
+      </tr>`;
+  }).join('');
 
   bodyEl.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
         <span style="display:inline-block; padding:3px 10px; border-radius:999px; font-size:0.78rem; font-weight:700; background:${rules.badgeColor}22; color:${rules.badgeColor}; border:1px solid ${rules.badgeColor};">${rules.label}</span>
-        ${fmtBtn('PPR', 'Full PPR')}
-        ${fmtBtn('Half-PPR', 'Half-PPR')}
-        ${fmtBtn('Standard', 'Standard')}
+        ${pos === 'K' ? '' : `${fmtBtn('PPR', 'Full PPR')} ${fmtBtn('Half-PPR', 'Half-PPR')} ${fmtBtn('Standard', 'Standard')}`}
       </div>
       <span class="muted-note" style="font-size:0.78rem;">${ruleTag}</span>
     </div>
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:12px;">
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:12px;">
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
-        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">${season} Total (${format})</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${totalPts.toFixed(1)} pts</div>
+        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">${season} Total (${pos === 'K' ? 'K' : format})</div>
+        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${fmtScore(totalPts)} pts</div>
       </div>
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Points Per Game</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#38bdf8;">${ppg} PPG (${weekRows.length} GP)</div>
+        <div style="font-size:1.15rem; font-weight:700; color:#38bdf8;">${ppg} PPG (${weekNums.length} GP)</div>
       </div>
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Team &amp; Health</div>
-        <div style="font-size:0.95rem; font-weight:600; color:#e2e8f0;">${team} · ${resolved.status || 'Active'}</div>
+        <div style="font-size:0.95rem; font-weight:600; color:#e2e8f0;">${team} · ${resolved.status || 'Healthy'}</div>
+      </div>
+      <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
+        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Synced League Status</div>
+        <div style="font-size:0.95rem; font-weight:600; color:${owner ? '#f59e0b' : '#4ade80'};">${owner ? `TAKEN (${owner})` : 'FREE AGENT'}</div>
       </div>
     </div>
-    <table style="width:100%; border-collapse:collapse; font-size:0.88rem;">
+    ${initialWeek != null ? `
+      <div class="muted-note" style="font-size:0.8rem; margin-bottom:6px;">Click any week row below to view its exact scoring category breakdown (toggle ESPN / Sleeper at top to compare):</div>
+      <div id="playerDetailCardHost">${renderWeeklyBreakdownTable(weeksMap[initialWeek])}</div>
+    ` : ''}
+    <table style="width:100%; border-collapse:collapse; margin-top:12px; font-size:0.88rem;">
       <thead>
         <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:0.74rem; text-transform:uppercase;">
           <th style="text-align:left; padding:6px 8px;">Week</th>
-          <th style="text-align:right; padding:6px 8px;">${format} Pts</th>
-          <th style="text-align:left; padding:6px 8px;">Weekly Breakdown (${rules.key} Rules)</th>
+          <th style="text-align:right; padding:6px 8px;">${pos === 'K' ? rules.key : format} Pts</th>
+          <th style="text-align:left; padding:6px 8px;">Weekly Box Score Summary (${rules.key})</th>
         </tr>
       </thead>
       <tbody>${trs || '<tr><td colspan="3" style="padding:8px; color:#94a3b8;">No regular season games logged yet.</td></tr>'}</tbody>
@@ -930,6 +1051,19 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
         localStorage.setItem('ff_scoring', nextFmt);
       }
       inspectOffenseOrKickerByPlatform(resolved);
+    });
+  });
+
+  bodyEl.querySelectorAll('.ff-wk-row').forEach(tr => {
+    tr.addEventListener('click', () => {
+      const wk = Number(tr.dataset.wk);
+      const host = document.getElementById('playerDetailCardHost');
+      if (host && weeksMap[wk]) {
+        window.__ffSelectedWeekByPlayer[selKey] = wk;
+        bodyEl.querySelectorAll('.ff-wk-row').forEach(el => el.classList.remove('is-selected'));
+        tr.classList.add('is-selected');
+        host.innerHTML = renderWeeklyBreakdownTable(weeksMap[wk]);
+      }
     });
   });
 }
@@ -949,6 +1083,7 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    installWkRowStyles();
     updateScoringGuideForPlatform();
 
     document.querySelectorAll('.plat-btn').forEach(btn => {
