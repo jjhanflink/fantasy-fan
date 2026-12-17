@@ -238,7 +238,7 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
     body: JSON.stringify({
       model,
       stream: true,
-      options: { num_ctx: 16384 },
+      options: { num_ctx: 16384, temperature: 0.15, num_predict: 800 },
       options: {
         num_predict: 650,
         temperature: 0.2,
