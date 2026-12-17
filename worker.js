@@ -1,3 +1,36 @@
+const ESPN_DST_STAT_LABELS = {
+  "89": "0 points allowed",
+  "90": "1-6 points allowed",
+  "91": "7-13 points allowed",
+  "92": "14-17 points allowed",
+  "93": "Blocked Punt/FG Return TD",
+  "94": "Defensive/ST TD",
+  "95": "Each Interception",
+  "96": "Each Fumble Recovered",
+  "97": "Blocked Kick",
+  "98": "Each Safety",
+  "99": "Each Sack",
+  "101": "Kickoff Return TD",
+  "102": "Punt Return TD",
+  "103": "Interception Return TD",
+  "104": "Fumble Return TD",
+  "120": "Points Allowed",
+  "121": "18-21 points allowed",
+  "122": "22-27 points allowed",
+  "123": "28-34 points allowed",
+  "124": "35-45 points allowed",
+  "125": "46+ points allowed",
+  "127": "Total Yards Allowed",
+  "128": "Under 100 total yards allowed",
+  "129": "100-199 total yards allowed",
+  "130": "200-299 total yards allowed",
+  "131": "300-349 total yards allowed",
+  "132": "350-399 total yards allowed",
+  "133": "400-449 total yards allowed",
+  "134": "450-499 total yards allowed",
+  "135": "500-549 total yards allowed",
+  "136": "550+ total yards allowed"
+};
 const POS_MAP = { 1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "D/ST" };
 const NFL_TEAM_MAP = {
   1: "ATL", 2: "BUF", 3: "CHI", 4: "CIN", 5: "CLE", 6: "DAL", 7: "DEN", 8: "DET",
@@ -247,6 +280,121 @@ export default {
           ok: false,
           error: err.message || "Worker fetch failed"
         }), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+    }
+
+        if (url.pathname === "/api/espn-dst") {
+      const leagueId = (url.searchParams.get("leagueId") || "").trim();
+      const season = (url.searchParams.get("season") || "2026").trim();
+      const teamAbbr = (url.searchParams.get("team") || "").trim().toUpperCase();
+      const espnS2 = (request.headers.get("X-ESPN-S2") || env.ESPN_S2 || "").trim();
+      let swid = (request.headers.get("X-ESPN-SWID") || env.ESPN_SWID || "").trim();
+
+      if (!leagueId || !teamAbbr) {
+        return new Response(JSON.stringify({ ok: false, error: "Missing leagueId or team" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (swid && !swid.startsWith("{")) swid = `{${swid}}`;
+
+      const headers = {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0",
+        "x-fantasy-filter": JSON.stringify({
+          players: {
+            filterSlotIds: { value: [16] },
+            limit: 40
+          }
+        })
+      };
+      if (espnS2 || swid) {
+        headers["Cookie"] = `espn_s2=${espnS2}; SWID=${swid}`;
+      }
+
+      try {
+        const espnUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}?view=kona_player_info`;
+        const resp = await fetch(espnUrl, { headers });
+        if (!resp.ok) {
+          return new Response(JSON.stringify({ ok: false, error: `ESPN API returned HTTP ${resp.status}` }), {
+            status: resp.status,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        const data = await resp.json();
+        const match = (data.players || []).find(entry => {
+          const p = entry?.player;
+          if (!p) return false;
+          return (NFL_TEAM_MAP[p.proTeamId] || "").toUpperCase() === teamAbbr;
+        });
+
+        if (!match || !match.player) {
+          return new Response(JSON.stringify({ ok: false, error: `No D/ST found for ${teamAbbr}` }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+
+        const p = match.player;
+        const statsArr = Array.isArray(p.stats) ? p.stats : [];
+        const weeks = {};
+
+        for (const s of statsArr) {
+          if (s.statSourceId !== 0 || s.statSplitTypeId !== 1) continue;
+          const wk = Number(s.scoringPeriodId || 0);
+          if (wk < 1 || wk > 18) continue;
+
+          const rawStats = s.stats || {};
+          const appliedStats = s.appliedStats || {};
+          const rows = [];
+
+          for (const [statId, scoreVal] of Object.entries(appliedStats)) {
+            if (typeof scoreVal !== "number") continue;
+            const isTierBand = ["89","90","91","92","121","122","123","124","125","128","129","130","131","132","133","134","135","136"].includes(statId);
+            if (scoreVal === 0 && !isTierBand) continue;
+            const countRaw = typeof rawStats[statId] === "number" ? rawStats[statId] : 1;
+            const ptsPer = countRaw !== 0 ? Number((scoreVal / countRaw).toFixed(2)) : 0;
+            rows.push({
+              statId,
+              label: ESPN_DST_STAT_LABELS[statId] || `Stat #${statId}`,
+              ptsPer,
+              count: countRaw,
+              score: Number(scoreVal.toFixed(1))
+            });
+          }
+
+          rows.sort((a, b) => (a.score < 0 ? 1 : 0) - (b.score < 0 ? 1 : 0) || Number(a.statId) - Number(b.statId));
+
+          const total = typeof s.appliedTotal === "number"
+            ? Number(s.appliedTotal.toFixed(1))
+            : Number(rows.reduce((sum, r) => sum + r.score, 0).toFixed(1));
+
+          weeks[wk] = {
+            week: wk,
+            source: "ESPN Official",
+            total,
+            pointsAllowed: typeof rawStats["120"] === "number" ? rawStats["120"] : null,
+            yardsAllowed: typeof rawStats["127"] === "number" ? rawStats["127"] : null,
+            rows
+          };
+        }
+
+        const seasonRow = statsArr.find(s => s.statSourceId === 0 && s.statSplitTypeId === 0);
+        return new Response(JSON.stringify({
+          ok: true,
+          name: p.fullName || `${teamAbbr} D/ST`,
+          team: teamAbbr,
+          seasonTotal: typeof seasonRow?.appliedTotal === "number" ? Number(seasonRow.appliedTotal.toFixed(1)) : null,
+          weeks
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message || "DST fetch failed" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 

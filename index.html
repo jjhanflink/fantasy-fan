@@ -214,6 +214,27 @@
         <small id="leagueSyncStatus" class="muted-note" style="display:block; margin-top: 4px;"></small>
       </div>
 
+            <div id="scoringGuideCard" class="card">
+        <h2>Scoring Formats Explained (Full PPR vs. Half-PPR vs. Standard)</h2>
+        <p class="muted-note" style="margin-bottom: 10px;">
+          <strong>PPR</strong> stands for <em>Points Per Reception</em>—it only changes points earned for <strong>catching a pass</strong>. Passing, rushing, receiving yards, touchdowns, and turnovers stay the same (which is why QBs rarely change across formats).
+        </p>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px; font-size:0.86rem;">
+          <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
+            <strong style="color:#38bdf8;">Full PPR (1.0 / catch)</strong>
+            <div class="muted-note" style="margin-top:4px;">Every reception adds <strong>+1.0 pt</strong>. A 6-catch, 40-yard game = <strong>10.0 pts</strong>. Boosts WRs, TEs, and pass-catching RBs.</div>
+          </div>
+          <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
+            <strong style="color:#f59e0b;">Half-PPR (0.5 / catch)</strong>
+            <div class="muted-note" style="margin-top:4px;">Every reception adds <strong>+0.5 pts</strong>. A 6-catch, 40-yard game = <strong>7.0 pts</strong>. Balances rushers and pass-catchers.</div>
+          </div>
+          <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
+            <strong style="color:#94a3b8;">Standard (0 / catch)</strong>
+            <div class="muted-note" style="margin-top:4px;">Catches are worth <strong>0 pts</strong>—only yards and TDs count. A 6-catch, 40-yard game = <strong>4.0 pts</strong>. Favors bell-cow RBs and TD scorers.</div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h2>Commissioner Rules &amp; Custom Scoring (Injected into Every AI Prompt)</h2>
         <label for="customRulesInput">Special lineup slots, point bonuses, keeper rules, or player restrictions</label>
@@ -228,6 +249,6 @@
   </main>
 
   <script src="app.js"></script>
-  <script src="espn-sync.js?v=8"></script>
+  <script src="espn-sync.js?v=10"></script>
 </body>
 </html>
