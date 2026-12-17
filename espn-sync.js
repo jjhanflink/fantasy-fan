@@ -296,7 +296,8 @@ function renderLeagueTeams() {
       ? 'background:rgba(56,189,248,0.22); border-radius:4px; padding:0 4px;'
       : '';
     const lbl = isStarter ? starterSlotLabel(p) : p.pos;
-    return `<div style="font-size:0.84rem; padding:2px 0; ${highlight}"><span style="color:#94a3b8; display:inline-block; width:40px;">${lbl}</span> ${p.name.replace(/</g, '&lt;')} <span style="color:#64748b; font-size:0.76rem;">(${p.nflTeam})</span>${inj}</div>`;
+    const safeAttr = (v) => String(v ?? '').replace(/"/g, '&quot;');
+    return `<div class="ff-team-player-row" data-name="${safeAttr(p.name)}" data-pos="${safeAttr(p.pos)}" data-team="${safeAttr(p.nflTeam)}" style="font-size:0.84rem; padding:3px 4px; border-radius:4px; cursor:pointer; ${highlight}" title="Click for weekly stats breakdown"><span style="color:#94a3b8; display:inline-block; width:40px;">${lbl}</span> <span style="text-decoration:underline; text-decoration-color:rgba(56,189,248,0.45);">${p.name.replace(/</g, '&lt;')}</span> <span style="color:#64748b; font-size:0.76rem;">(${p.nflTeam})</span>${inj}</div>`;
   };
 
   const filtered = teams.filter(t => {
@@ -1130,3 +1131,143 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
   });
 })();
 // PLATFORM_RULES_PATCH_END
+
+// LEAGUE_CLICK_AND_DRAFT_START
+function bindLeagueTeamPlayerClicks() {
+  const grid = document.getElementById('leagueTeamsGrid');
+  if (!grid || grid.dataset.clickBound === '1') return;
+  grid.dataset.clickBound = '1';
+
+  grid.addEventListener('click', (e) => {
+    const row = e.target.closest('.ff-team-player-row');
+    if (!row) return;
+    const name = row.dataset.name;
+    const pos = row.dataset.pos;
+    const team = row.dataset.team;
+    if (!name || typeof window.inspectPlayer !== 'function') return;
+
+    // Switch to 32-Team Wire tab where the shared weekly breakdown inspector lives
+    document.querySelector('.tab[data-tab="wire"]')?.click();
+    setTimeout(() => {
+      window.inspectPlayer({ name, pos: pos === 'D/ST' ? 'DEF' : pos, team });
+    }, 50);
+  });
+}
+
+function injectEspnDraftLoaderButton() {
+  const filmPanel = document.getElementById('tab-film');
+  if (!filmPanel || document.getElementById('loadEspnDraftBtn')) return;
+  const uploadBox = filmPanel.querySelector('.upload-box');
+  if (!uploadBox) return;
+
+  const bar = document.createElement('div');
+  bar.style.cssText = 'margin:10px 0 12px 0; padding:10px 12px; border:1px solid #334155; border-radius:8px; background:rgba(15,23,42,0.75); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;';
+  bar.innerHTML = `
+    <div style="font-size:0.84rem; color:#cbd5e1;">
+      <strong>Skip Screenshot OCR:</strong> Load all 16 rounds directly from your synced ESPN league (matches Team Name <em>or</em> Owner Name).
+    </div>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <button id="loadEspnDraftBtn" type="button" class="btn-primary" style="padding:7px 14px; font-size:0.84rem;">Load Official ESPN Draft Board</button>
+      <span id="loadEspnDraftStatus" class="muted-note" style="font-size:0.8rem;"></span>
+    </div>
+  `;
+  uploadBox.parentElement.insertBefore(bar, uploadBox);
+
+  document.getElementById('loadEspnDraftBtn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('loadEspnDraftStatus');
+    const lid = (document.getElementById('leagueIdInput')?.value || localStorage.getItem('ff_espn_league_id') || '').trim();
+    const swid = (document.getElementById('settingsEspnSwid')?.value || localStorage.getItem('ff_espn_swid') || '').trim();
+    const s2 = (document.getElementById('settingsEspnS2')?.value || localStorage.getItem('ff_espn_s2') || '').trim();
+    const season = typeof activeSeason !== 'undefined' && activeSeason ? activeSeason : '2026';
+
+    if (!lid || !swid || !s2) {
+      if (statusEl) statusEl.textContent = 'Sync your ESPN league in League & Rules first.';
+      return;
+    }
+
+    if (statusEl) statusEl.textContent = 'Loading full draft board from ESPN...';
+
+    try {
+      const res = await fetchWithTimeout(
+        `/api/espn-draft?leagueId=${encodeURIComponent(lid)}&season=${encodeURIComponent(season)}`,
+        { cache: 'no-store', headers: { 'X-ESPN-SWID': swid, 'X-ESPN-S2': s2 } },
+        15000
+      );
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (statusEl) statusEl.textContent = `Error: ${data.error || 'Could not load draft'}`;
+        return;
+      }
+
+      // Sync league size dropdown
+      const teamCountEl = document.getElementById('teamCountSelect');
+      if (teamCountEl && data.league_size) {
+        teamCountEl.value = String(data.league_size);
+      }
+
+      const typedRaw = (document.getElementById('teamNameInput')?.value || '').trim().toLowerCase();
+      // Split out parentheses like "The Team of Crashouts (J Hanflink)" -> ["the team of crashouts", "j hanflink"]
+      const tokens = typedRaw
+        .replace(/[()]/g, '|')
+        .split('|')
+        .map(s => s.trim())
+        .filter(s => s.length >= 2);
+
+      const matchesMyTeam = (pk) => {
+        if (!tokens.length) return false;
+        const tn = (pk.teamName || '').toLowerCase();
+        const on = (pk.ownerName || '').toLowerCase();
+        return tokens.some(tok => tn.includes(tok) || on.includes(tok) || tok.includes(tn.trim()));
+      };
+
+      const myPicks = data.picks.filter(matchesMyTeam).map(pk => ({
+        pick: `${pk.round}.${String(pk.roundPick).padStart(2, '0')}`,
+        name: pk.player,
+        pos: pk.pos,
+        team: pk.nflTeam
+      }));
+
+      const rivalPicks = data.picks.filter(pk => !matchesMyTeam(pk)).map(pk => ({
+        pick: `${pk.round}.${String(pk.roundPick).padStart(2, '0')}`,
+        draftedBy: pk.teamName,
+        name: pk.player,
+        pos: pk.pos,
+        team: pk.nflTeam
+      }));
+
+      const scoring = document.getElementById('scoringSelect')?.value || 'PPR';
+      const draftBox = document.getElementById('draftInput');
+      if (draftBox) {
+        draftBox.value = JSON.stringify({
+          season: String(season),
+          source: `ESPN Official Draft (${data.league_name})`,
+          platform: 'ESPN',
+          leagueSize: data.league_size,
+          scoring,
+          spatialColumnMatched: myPicks.length > 0,
+          myTeam: {
+            teamName: document.getElementById('teamNameInput')?.value || 'My Team',
+            verifiedRosterCount: myPicks.length,
+            autoExtractedRoster: myPicks,
+            smudgedOrUnverifiedCells: []
+          },
+          otherTeamsDraftedPool: rivalPicks
+        }, null, 2);
+      }
+
+      if (statusEl) {
+        statusEl.textContent = myPicks.length
+          ? `✅ Loaded ${myPicks.length} of your picks + ${rivalPicks.length} rival picks (${data.league_size}-Team)! Click Run AI Film Room.`
+          : `Loaded ${data.picks.length} picks, but none matched "${document.getElementById('teamNameInput')?.value}". Check your team/owner name above.`;
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  bindLeagueTeamPlayerClicks();
+  injectEspnDraftLoaderButton();
+});
+// LEAGUE_CLICK_AND_DRAFT_END

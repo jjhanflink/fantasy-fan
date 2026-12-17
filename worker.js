@@ -298,7 +298,121 @@ export default {
       }
     }
 
-        if (url.pathname === "/api/espn-dst") {
+            if (url.pathname === "/api/espn-draft") {
+      const leagueId = (url.searchParams.get("leagueId") || "").trim();
+      const season = (url.searchParams.get("season") || "2026").trim();
+      const espnS2 = (request.headers.get("X-ESPN-S2") || env.ESPN_S2 || "").trim();
+      let swid = (request.headers.get("X-ESPN-SWID") || env.ESPN_SWID || "").trim();
+
+      if (!leagueId) {
+        return new Response(JSON.stringify({ ok: false, error: "Missing leagueId" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (swid && !swid.startsWith("{")) swid = `{${swid}}`;
+
+      const headers = {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0"
+      };
+      if (espnS2 || swid) {
+        headers["Cookie"] = `espn_s2=${espnS2}; SWID=${swid}`;
+      }
+
+      try {
+        const espnUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${leagueId}?view=mDraftDetail&view=mTeam&view=mSettings`;
+        const resp = await fetch(espnUrl, { headers });
+        if (!resp.ok) {
+          return new Response(JSON.stringify({ ok: false, error: `ESPN API returned HTTP ${resp.status}` }), {
+            status: resp.status,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+
+        const raw = await resp.json();
+        const picksRaw = raw?.draftDetail?.picks || [];
+        const leagueSize = raw?.settings?.size || (raw.teams || []).length || 16;
+        const leagueName = raw?.settings?.name || `ESPN League ${leagueId}`;
+
+        // Map owner IDs to display names
+        const memberMap = {};
+        for (const m of (raw.members || [])) {
+          const full = `${m.firstName || ""} ${m.lastName || ""}`.trim();
+          memberMap[m.id] = full || m.displayName || m.id;
+        }
+
+        // Map team IDs to team name + owner name
+        const teamMap = {};
+        for (const t of (raw.teams || [])) {
+          const name = (t.name || `${t.location || ""} ${t.nickname || ""}`).trim() || `Team ${t.id}`;
+          const ownerIds = t.owners || (t.primaryOwner ? [t.primaryOwner] : []);
+          const ownerName = ownerIds.map(id => memberMap[id]).filter(Boolean).join(", ");
+          teamMap[t.id] = { id: t.id, name, owner: ownerName };
+        }
+
+        // Collect all drafted player IDs and resolve names/positions/teams in one call
+        const allIds = Array.from(new Set(picksRaw.map(p => p.playerId).filter(Boolean)));
+        const playerInfo = {};
+
+        if (allIds.length > 0) {
+          const lookupUrl = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/players?view=players_wl`;
+          const lookupResp = await fetch(lookupUrl, {
+            headers: {
+              ...headers,
+              "x-fantasy-filter": JSON.stringify({ players: { filterIds: { value: allIds } } })
+            }
+          });
+          if (lookupResp.ok) {
+            const pList = await lookupResp.json();
+            for (const p of (Array.isArray(pList) ? pList : [])) {
+              if (!p || !p.id) continue;
+              playerInfo[p.id] = {
+                name: (p.fullName || `Player #${p.id}`).trim(),
+                pos: POS_MAP[p.defaultPositionId] || "FLEX",
+                nflTeam: NFL_TEAM_MAP[p.proTeamId] || "FA"
+              };
+            }
+          }
+        }
+
+        const picks = picksRaw
+          .sort((a, b) => (a.overallPickNumber || 0) - (b.overallPickNumber || 0))
+          .map(pk => {
+            const tInfo = teamMap[pk.teamId] || { name: `Team ${pk.teamId}`, owner: "" };
+            const pInfo = playerInfo[pk.playerId] || { name: `Player #${pk.playerId}`, pos: "FLEX", nflTeam: "FA" };
+            return {
+              overall: pk.overallPickNumber,
+              round: pk.roundId,
+              roundPick: pk.roundPickNumber,
+              teamId: pk.teamId,
+              teamName: tInfo.name,
+              ownerName: tInfo.owner,
+              player: pInfo.name,
+              pos: pInfo.pos,
+              nflTeam: pInfo.nflTeam
+            };
+          });
+
+        return new Response(JSON.stringify({
+          ok: true,
+          league_name: leagueName,
+          league_size: leagueSize,
+          teams: Object.values(teamMap),
+          picks
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message || "Draft fetch failed" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (url.pathname === "/api/espn-dst") {
       const leagueId = (url.searchParams.get("leagueId") || "").trim();
       const season = (url.searchParams.get("season") || "2026").trim();
       const teamAbbr = (url.searchParams.get("team") || "").trim().toUpperCase();
