@@ -1634,6 +1634,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 // INSPECTOR_STAY_IN_TAB_END
 
+
+
 // MISSING_WEEKS_ROWS_START
 function injectMissingInspectorWeeks() {
   const body = document.getElementById('inspectorBody');
@@ -1643,14 +1645,25 @@ function injectMissingInspectorWeeks() {
   let isInjecting = false;
   const fillRows = () => {
     if (isInjecting) return;
-    const table = body.querySelector('table');
-    const tbody = table?.querySelector('tbody');
-    if (!table || !tbody) return;
-    if (tbody.dataset.ffWeeksFilled === '1') return;
 
     // Skip D/ST cards (handled separately by /api/espn-dst)
     const titleText = title.textContent || '';
     if (/\b(D\/ST|DEF)\b/i.test(titleText)) return;
+
+    // Find ONLY the actual Week-by-Week gamelog table (never the Scoring Category breakdown box)
+    const allTables = Array.from(body.querySelectorAll('table'));
+    const table = allTables.find(t => {
+      const headText = (t.querySelector('thead')?.textContent || '').trim();
+      if (/scoring\s*category|pts\s*per/i.test(headText)) return false;
+      const firstTh = (t.querySelector('thead th')?.textContent || '').trim();
+      if (/^(wk|week)$/i.test(firstTh)) return true;
+      const firstTd = (t.querySelector('tbody tr td')?.textContent || '').trim();
+      return /^(?:wk|week|w)\s*\d{1,2}\b/i.test(firstTd);
+    });
+
+    const tbody = table?.querySelector('tbody');
+    if (!table || !tbody) return;
+    if (tbody.dataset.ffWeeksFilled === '1') return;
 
     // Parse "Name · POS (TEAM)" from inspectorTitle
     const tm = titleText.match(/\(([A-Z]{2,3})\)/);
@@ -1658,7 +1671,6 @@ function injectMissingInspectorWeeks() {
     const rawName = titleText.split('·')[0].replace(/^(QB|RB|WR|TE|K)\s+/i, '').trim();
     const norm = (s) => String(s || '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
 
-    // Look up Sleeper player meta if cached
     let pMeta = null;
     if (typeof cachedPlayersMap === 'object' && cachedPlayersMap) {
       const target = norm(rawName);
@@ -1669,31 +1681,34 @@ function injectMissingInspectorWeeks() {
     const seasonYr = (typeof activeSeason !== 'undefined' && activeSeason) ? activeSeason : '2026';
     const cache = (typeof weeklyStatsCache === 'object' && weeklyStatsCache) ? weeklyStatsCache : {};
 
-    // Determine which weeks already exist in the rendered table
+    // Clear any previously injected placeholder rows before recalculating
+    tbody.querySelectorAll('.ff-missing-week-row').forEach(el => el.remove());
+
     const existingRows = Array.from(tbody.querySelectorAll('tr'));
     const presentWeeks = new Set();
     const colCount = table.querySelectorAll('thead th').length || existingRows[0]?.children?.length || 4;
 
+    const parseWeekNum = (txt) => {
+      const m = String(txt || '').trim().match(/^(?:week|wk|w)?\s*(\d{1,2})\b/i);
+      return m ? Number(m[1]) : null;
+    };
+
     existingRows.forEach(tr => {
-      const firstTxt = (tr.children[0]?.textContent || '').trim();
-      const wm = firstTxt.match(/^(?:wk?|week\s*)?(\d{1,2})\b/i);
-      if (wm) presentWeeks.add(Number(wm[1]));
+      const wNum = parseWeekNum(tr.children[0]?.textContent);
+      if (wNum && wNum >= 1 && wNum <= 18) presentWeeks.add(wNum);
     });
 
-    // Find the latest cached week that actually has real NFL games
+    // Find latest cached week with real NFL games
     let maxWk = 0;
     for (let wk = 1; wk <= 18; wk++) {
       const wkData = cache[`${seasonYr}_${wk}`];
-      if (wkData && Object.keys(wkData).length > 50) {
-        maxWk = wk;
-      }
+      if (wkData && Object.keys(wkData).length > 50) maxWk = wk;
     }
     if (maxWk === 0 && presentWeeks.size > 0) {
       maxWk = Math.max(...presentWeeks);
     }
     if (maxWk === 0) return;
 
-    // Check if the player's NFL team played each week (detects exact BYE weeks)
     const teamPlayedWeek = (wk) => {
       if (!teamCode || teamCode === 'FA') return false;
       const wkData = cache[`${seasonYr}_${wk}`];
@@ -1747,22 +1762,18 @@ function injectMissingInspectorWeeks() {
       rowsToAdd.push({ wk, tr });
     }
 
-    if (rowsToAdd.length === 0) {
-      tbody.dataset.ffWeeksFilled = '1';
-      return;
-    }
-
     isInjecting = true;
     try {
-      const combined = [];
-      existingRows.forEach(tr => {
-        const firstTxt = (tr.children[0]?.textContent || '').trim();
-        const wm = firstTxt.match(/^(?:wk?|week\s*)?(\d{1,2})\b/i);
-        combined.push({ wk: wm ? Number(wm[1]) : 99, tr });
-      });
-      rowsToAdd.forEach(item => combined.push(item));
-      combined.sort((a, b) => a.wk - b.wk);
-      combined.forEach(item => tbody.appendChild(item.tr));
+      if (rowsToAdd.length > 0) {
+        const combined = [];
+        existingRows.forEach(tr => {
+          const wNum = parseWeekNum(tr.children[0]?.textContent);
+          combined.push({ wk: wNum ?? 99, tr });
+        });
+        rowsToAdd.forEach(item => combined.push(item));
+        combined.sort((a, b) => a.wk - b.wk);
+        combined.forEach(item => tbody.appendChild(item.tr));
+      }
       tbody.dataset.ffWeeksFilled = '1';
     } finally {
       isInjecting = false;
