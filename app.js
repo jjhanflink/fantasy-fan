@@ -238,9 +238,9 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
     body: JSON.stringify({
       model,
       stream: true,
-      options: { num_ctx: 16384, temperature: 0.15, num_predict: 1200 },
+      options: { num_ctx: 16384, temperature: 0.1, num_predict: 2048 },
       options: {
-        num_predict: 650,
+        num_predict: 2048,
         temperature: 0.2,
       },
       messages,
@@ -1305,7 +1305,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
         const lo = vals.length ? Math.min(...vals) : 0;
         const h1 = gp1 ? (sum1 / gp1).toFixed(1) : '0.0';
         const h2 = gp2 ? (sum2 / gp2).toFixed(1) : '0.0';
-        return ` | ${vals.length}/${latestPlayedWk} GP (${dnpCount} DNP/bye) · Tot:${total.toFixed(1)} · PPG:${ppg.toFixed(1)} · Hi:${hi.toFixed(1)} Lo:${lo.toFixed(1)} · 1H→2H:${h1}→${h2} => [${wkParts.join(', ')}]`;
+        return `\n    Stats for ${p.name} (${upPos}): ${vals.length}/${latestPlayedWk} GP (${dnpCount} DNP/bye) | Tot ${total.toFixed(1)} | PPG ${ppg.toFixed(1)} | ${p.name} Best ${hi.toFixed(1)} | ${p.name} Worst ${lo.toFixed(1)} | 1H→2H ${h1}→${h2}\n    ${p.name} Weekly: [${wkParts.join(', ')}]\n`;
       };
 
       // Scan Sleeper for top 6 second-half emergent breakouts / backups (not on user's drafted roster)
