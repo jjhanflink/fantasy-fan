@@ -59,10 +59,10 @@ export default {
       const espnS2 = (request.headers.get("X-ESPN-S2") || env.ESPN_S2 || "").trim();
       let swid = (request.headers.get("X-ESPN-SWID") || env.ESPN_SWID || "").trim();
 
-      if (!leagueId) {
+      if (!/^\d+$/.test(leagueId) || !/^\d{4}$/.test(season)) {
         return new Response(JSON.stringify({ ok: false, error: "Missing League ID" }), {
           status: 400,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       }
 
@@ -89,13 +89,13 @@ export default {
             ok: false,
             error_code: "COOKIE_EXPIRED",
             error: "ESPN rejected SWID / espn_s2 (401/403). Paste fresh cookies and click Save & Sync."
-          }), { status: 401, headers: { "Content-Type": "application/json" } });
+          }), { status: 401, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
         }
         if (!espnResp.ok) {
           return new Response(JSON.stringify({
             ok: false,
             error: `ESPN API returned HTTP ${espnResp.status}`
-          }), { status: espnResp.status, headers: { "Content-Type": "application/json" } });
+          }), { status: espnResp.status, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
         }
 
         const raw = await espnResp.json();
@@ -270,6 +270,7 @@ export default {
             const pName = playerNames[item.playerId] || `Player #${item.playerId}`;
             if (item.type === "ADD" || item.type === "WAIVER") adds.push(pName);
             if (item.type === "DROP") drops.push(pName);
+            if (item.type === "TRADE") adds.push(`${pName} (Trade)`);
           }
           if (adds.length || drops.length) {
             const parts = [];
@@ -288,13 +289,13 @@ export default {
           free_agents: freeAgents
         }), {
           status: 200,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       } catch (err) {
         return new Response(JSON.stringify({
           ok: false,
           error: err.message || "Worker fetch failed"
-        }), { status: 500, headers: { "Content-Type": "application/json" } });
+        }), { status: 500, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
       }
     }
 
@@ -304,10 +305,10 @@ export default {
       const espnS2 = (request.headers.get("X-ESPN-S2") || env.ESPN_S2 || "").trim();
       let swid = (request.headers.get("X-ESPN-SWID") || env.ESPN_SWID || "").trim();
 
-      if (!leagueId) {
+      if (!/^\d+$/.test(leagueId) || !/^\d{4}$/.test(season)) {
         return new Response(JSON.stringify({ ok: false, error: "Missing leagueId" }), {
           status: 400,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       }
       if (swid && !swid.startsWith("{")) swid = `{${swid}}`;
@@ -326,7 +327,7 @@ export default {
         if (!resp.ok) {
           return new Response(JSON.stringify({ ok: false, error: `ESPN API returned HTTP ${resp.status}` }), {
             status: resp.status,
-            headers: { "Content-Type": "application/json" }
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
           });
         }
 
@@ -402,12 +403,12 @@ export default {
           picks
         }), {
           status: 200,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       } catch (err) {
         return new Response(JSON.stringify({ ok: false, error: err.message || "Draft fetch failed" }), {
           status: 500,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       }
     }
@@ -415,14 +416,14 @@ export default {
     if (url.pathname === "/api/espn-dst") {
       const leagueId = (url.searchParams.get("leagueId") || "").trim();
       const season = (url.searchParams.get("season") || "2026").trim();
-      const teamAbbr = (url.searchParams.get("team") || "").trim().toUpperCase();
+      const rawTeam = (url.searchParams.get("team") || "").trim().toUpperCase(); const teamAbbr = ({ WSH: "WAS", JAC: "JAX", LA: "LAR" }[rawTeam] || rawTeam);
       const espnS2 = (request.headers.get("X-ESPN-S2") || env.ESPN_S2 || "").trim();
       let swid = (request.headers.get("X-ESPN-SWID") || env.ESPN_SWID || "").trim();
 
-      if (!leagueId || !teamAbbr) {
+      if (!/^\d+$/.test(leagueId) || !/^\d{4}$/.test(season) || !teamAbbr) {
         return new Response(JSON.stringify({ ok: false, error: "Missing leagueId or team" }), {
           status: 400,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       }
       if (swid && !swid.startsWith("{")) swid = `{${swid}}`;
@@ -447,7 +448,7 @@ export default {
         if (!resp.ok) {
           return new Response(JSON.stringify({ ok: false, error: `ESPN API returned HTTP ${resp.status}` }), {
             status: resp.status,
-            headers: { "Content-Type": "application/json" }
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
           });
         }
         const data = await resp.json();
@@ -460,7 +461,7 @@ export default {
         if (!match || !match.player) {
           return new Response(JSON.stringify({ ok: false, error: `No D/ST found for ${teamAbbr}` }), {
             status: 404,
-            headers: { "Content-Type": "application/json" }
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
           });
         }
 
@@ -517,12 +518,12 @@ export default {
           weeks
         }), {
           status: 200,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       } catch (err) {
         return new Response(JSON.stringify({ ok: false, error: err.message || "DST fetch failed" }), {
           status: 500,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
         });
       }
     }
@@ -591,9 +592,13 @@ export default {
           const name = iName >= 0 ? norm(cols[iName]) : "";
           if (!name || !wk) continue;
 
-          const status = (iRepStatus >= 0 ? cols[iRepStatus] : "").trim();
-          const injury = ((iRepInj >= 0 ? cols[iRepInj] : "") || (iPracInj >= 0 ? cols[iPracInj] : "")).trim();
-          const practice = (iPracStatus >= 0 ? cols[iPracStatus] : "").trim();
+          const cleanCsv = (v) => {
+            const s = String(v || "").trim();
+            return (!s || /^(NA|NULL|N\/A)$/i.test(s)) ? "" : s;
+          };
+          const status = iRepStatus >= 0 ? cleanCsv(cols[iRepStatus]) : "";
+          const injury = (iRepInj >= 0 ? cleanCsv(cols[iRepInj]) : "") || (iPracInj >= 0 ? cleanCsv(cols[iPracInj]) : "");
+          const practice = iPracStatus >= 0 ? cleanCsv(cols[iPracStatus]) : "";
           if (!status && !injury && !practice) continue;
 
           if (!injuries[name]) injuries[name] = {};

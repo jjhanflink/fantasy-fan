@@ -81,7 +81,7 @@ async function runEspnRelaySync(forceRefresh = false) {
   }
 
   try {
-    const url = `/api/espn?leagueId=${encodeURIComponent(lid)}&season=2026${forceRefresh ? '&t=' + Date.now() : ''}`;
+    const seasonYr = (typeof activeSeason !== 'undefined' && activeSeason) ? activeSeason : '2026'; const url = `/api/espn?leagueId=${encodeURIComponent(lid)}&season=${encodeURIComponent(seasonYr)}${forceRefresh ? '&t=' + Date.now() : ''}`;
     const res = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
@@ -1040,7 +1040,7 @@ async function inspectOffenseOrKickerByPlatform(playerObj) {
       </div>
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Team &amp; Health</div>
-        <div style="font-size:0.95rem; font-weight:600; color:#e2e8f0;">${team} · ${resolved.status || 'Healthy'}</div>
+        <div style="font-size:0.95rem; font-weight:600; color:#e2e8f0;">${team} · ${resolved.status || resolved.injury || 'Healthy'}</div>
       </div>
       <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
         <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Synced League Status</div>
@@ -1146,11 +1146,8 @@ function bindLeagueTeamPlayerClicks() {
     const team = row.dataset.team;
     if (!name || typeof window.inspectPlayer !== 'function') return;
 
-    // Switch to 32-Team Wire tab where the shared weekly breakdown inspector lives
-    document.querySelector('.tab[data-tab="wire"]')?.click();
-    setTimeout(() => {
-      window.inspectPlayer({ name, pos: pos === 'D/ST' ? 'DEF' : pos, team });
-    }, 50);
+    // Open inspector directly in-place via modal overlay without switching tabs
+    window.inspectPlayer({ name, pos: pos === 'D/ST' ? 'DEF' : pos, team });
   });
 }
 
@@ -1747,18 +1744,20 @@ function injectMissingInspectorWeeks() {
       } else if (played) {
         reason = 'Active · No recorded stats';
         badgeColor = '#cbd5e1';
-      } else if (wk === maxWk && pMeta?.injury_status) {
-        reason = `DNP · ${String(pMeta.injury_status).toUpperCase()}`;
+      } else if (wk === maxWk && (pMeta?.injury_status || (pMeta?.injury && pMeta.injury !== 'Healthy'))) {
+        const liveInj = pMeta?.injury_status || pMeta?.injury;
+        reason = `DNP · ${String(liveInj).toUpperCase()}`;
         badgeColor = '#f87171';
       }
 
       const tr = document.createElement('tr');
       tr.className = 'ff-missing-week-row';
       tr.style.opacity = '0.72';
+      tr.style.borderBottom = '1px solid rgba(148,163,184,0.14)';
       tr.innerHTML =
-        `<td>Wk ${wk}</td>` +
-        `<td colspan="${Math.max(1, colCount - 2)}" style="color:${badgeColor}; font-style:italic; font-size:0.82rem;">${reason}</td>` +
-        `<td style="color:#64748b;">—</td>`;
+        `<td style="padding:7px 8px; white-space:nowrap;">Week ${wk}</td>` +
+        `<td style="padding:7px 8px; text-align:right; color:#64748b;">—</td>` +
+        `<td class="ff-missing-reason" colspan="${Math.max(1, colCount - 2)}" style="padding:7px 8px; color:${badgeColor}; font-style:italic; font-size:0.82rem;">${reason}</td>`;
       rowsToAdd.push({ wk, tr });
     }
 

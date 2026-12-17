@@ -178,7 +178,7 @@
           const info = playerInj[String(Number(m[1]))];
           if (!info) return;
 
-          const reasonCell = tr.children[1];
+          const reasonCell = tr.querySelector('.ff-missing-reason') || tr.children[2] || tr.children[1];
           if (!reasonCell || /BYE/i.test(reasonCell.textContent || '')) return;
 
           const parts = [];

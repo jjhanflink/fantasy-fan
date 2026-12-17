@@ -106,14 +106,14 @@ const filterToggle = document.getElementById('filterToggle');
 const scoringSelect = document.getElementById('scoringSelect');
 
 customRulesInput.value = localStorage.getItem('ff_custom_rules') || '';
-leagueIdInput.value = localStorage.getItem('ff_league_id') || '';
+leagueIdInput.value = localStorage.getItem('ff_espn_league_id') || localStorage.getItem('ff_league_id') || '';
 myConfirmedPicks.value = localStorage.getItem('ff_confirmed_picks') || '';
 teamNameInput.value = localStorage.getItem('ff_team_name') || '';
 rosterInput.value = localStorage.getItem('ff_roster') || '';
 if (localStorage.getItem('ff_scoring')) scoringSelect.value = localStorage.getItem('ff_scoring');
 
 customRulesInput.addEventListener('input', () => localStorage.setItem('ff_custom_rules', customRulesInput.value));
-leagueIdInput.addEventListener('input', () => localStorage.setItem('ff_league_id', leagueIdInput.value));
+leagueIdInput.addEventListener('input', () => { localStorage.setItem('ff_league_id', leagueIdInput.value); localStorage.setItem('ff_espn_league_id', leagueIdInput.value); });
 myConfirmedPicks.addEventListener('input', () => localStorage.setItem('ff_confirmed_picks', myConfirmedPicks.value));
 teamNameInput.addEventListener('input', () => localStorage.setItem('ff_team_name', teamNameInput.value));
 scoringSelect.addEventListener('change', () => {
@@ -239,10 +239,6 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
       model,
       stream: true,
       options: { num_ctx: 16384, temperature: 0.1, num_predict: 2048 },
-      options: {
-        num_predict: 2048,
-        temperature: 0.2,
-      },
       messages,
     }),
   });
@@ -267,12 +263,23 @@ async function streamOllamaChat(messages, onChunk, signal = null) {
 
     for (const line of lines) {
       if (!line.trim()) continue;
-      const chunk = JSON.parse(line);
+      try {
+        const chunk = JSON.parse(line);
+        if (chunk.message?.content) {
+          fullText += chunk.message.content;
+          onChunk(fullText);
+        }
+      } catch (_) {}
+    }
+  }
+  if (buffer.trim()) {
+    try {
+      const chunk = JSON.parse(buffer.trim());
       if (chunk.message?.content) {
         fullText += chunk.message.content;
         onChunk(fullText);
       }
-    }
+    } catch (_) {}
   }
   return fullText;
 }
@@ -606,6 +613,7 @@ function verifyAiResponseNames(aiText) {
     knownLower.add(low);
     knownLower.add(stripNameSuffix(low));
   });
+  NFL_TEAMS.forEach((t) => knownLower.add(t.name.toLowerCase()));
   const proseOnly = aiText.replace(/\*\*[^*\n]+\*\*/g, ' ');
 
   const stopFirstWords = new Set([
@@ -617,14 +625,14 @@ function verifyAiResponseNames(aiText) {
     'After', 'However', 'Address', 'Secure', 'Thank', 'Thanks', 'Your', 'My',
   ]);
 
-  const regex = /\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}(?:\s+(?:Jr\.|Sr\.|II|III))?)\b/g;
+  const regex = /\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}(?:\s+(?:Jr\.?|Sr\.?|II|III|IV|V))?)\b/g;
   const unverified = new Set();
   let match;
   while ((match = regex.exec(proseOnly)) !== null) {
     const candidate = match[1].trim();
     const firstWord = candidate.split(/\s+/)[0];
     if (stopFirstWords.has(firstWord)) continue;
-    const normalized = candidate.replace(/\s+(Jr\.|Sr\.|II|III)$/i, '').toLowerCase();
+    const normalized = candidate.replace(/\s+(Jr\.?|Sr\.?|II|III|IV|V)$/i, '').toLowerCase();
     if (!knownLower.has(candidate.toLowerCase()) && !knownLower.has(normalized)) {
       unverified.add(candidate);
     }
@@ -1109,7 +1117,7 @@ document.getElementById('loadSampleBtn').addEventListener('click', async () => {
     const myTeam = teamNameInput.value.trim() || 'Sample Squad';
     const pool = cachedTrending.length >= 12 ? cachedTrending : Object.values(cachedPlayersMap).slice(0, 20);
 
-    const mySample = pool.slice(0, 6).map((p) => `${p.name} (${p.pos}, ${p.team})`);
+    const mySample = pool.slice(0, 6).map((p, idx) => ({ pick: `${idx + 1}.01`, name: p.name, pos: p.pos === 'DEF' ? 'D/ST' : p.pos, team: p.team || 'FA' }));
     const rivalSample = pool.slice(6, 14).map((p) => `${p.name} (${p.pos}, ${p.team})`);
 
     document.getElementById('draftInput').value = JSON.stringify(
@@ -1276,6 +1284,10 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
 
       const splitWk = Math.max(1, Math.floor(latestPlayedWk / 2));
       const myDraftedIds = new Set();
+      for (const p of roster) {
+        const pid = findSleeperId(p.name, (p.pos || '').toUpperCase(), p.team);
+        if (pid) myDraftedIds.add(pid);
+      }
 
       const buildWeeklyLog = (p) => {
         if (!isRetro || latestPlayedWk === 0) return '';
@@ -1383,6 +1395,10 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
         }
       }
       const myCount = roster.length;
+      const customRulesTxt = (customRulesInput?.value || '').trim();
+      const extraRulesBlock =
+        (customRulesTxt ? `COMMISSIONER RULES & CUSTOM SCORING:\n${customRulesTxt}\n\n` : '') +
+        (confirmedText ? `USER CLARIFICATIONS / CONFIRMED PICKS:\n${confirmedText}\n\n` : '');
 
       if (isRetro && latestPlayedWk > 0) {
         systemPersonaOverride =
@@ -1394,7 +1410,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
 
         groundedPrompt =
           `End-of-Season Retrospective (Weeks 1–${latestPlayedWk} ACTUAL ${platformName} ${scoringFmt} Stats) for "${myTeam}" (${myCount} drafted picks):\n\n` +
-          `YOUR EXACT DRAFTED ROSTER & GAME-BY-GAME LOGS:\n` +
+          extraRulesBlock + `YOUR EXACT DRAFTED ROSTER & GAME-BY-GAME LOGS:\n` +
           lines.join('\n') + `\n\n` +
           (breakoutLines.length
             ? `TOP SECOND-HALF EMERGENT BACKUPS / BREAKOUTS (Weeks ${splitWk + 1}–${latestPlayedWk} vs 1–${splitWk}, NOT on your drafted list):\n` + breakoutLines.join('\n') + `\n\n`
@@ -1414,7 +1430,7 @@ document.getElementById('analyzeDraftBtn').addEventListener('click', async () =>
 
         groundedPrompt =
           `Official ${parsedBoard.leagueSize || 16}-Team ${scoringFmt} Draft Board for "${myTeam}" (${myCount} picks).\n` +
-          `YOUR EXACT ROSTER (ONLY players you drafted — do NOT add anyone else):\n` +
+          extraRulesBlock + `YOUR EXACT ROSTER (ONLY players you drafted — do NOT add anyone else):\n` +
           lines.join('\n') + `\n\n` +
           `Provide:\n` +
           `1. **Overall Grade** (single letter grade + 2-sentence draft-day summary)\n` +
@@ -1569,10 +1585,8 @@ syncNflSeason().then(loadWire);
 setInterval(loadWire, 2 * 60 * 1000);
 
 document.getElementById('recheckCookieBtn')?.addEventListener('click', async () => {
-  const ok = await syncPrivateEspnRelay();
-  if (ok) renderWire();
-});
-
-document.getElementById('toggleMovesBtn')?.addEventListener('click', () => {
-  document.getElementById('waiverMovesList')?.classList.toggle('hidden');
+  if (typeof runEspnRelaySync === 'function') {
+    const ok = await runEspnRelaySync(true);
+    if (ok) renderWire();
+  }
 });

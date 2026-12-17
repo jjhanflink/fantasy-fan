@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Fantasy Fan — AI Digital Twin</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@7/dist/tesseract.min.js"></script>
 </head>
@@ -27,8 +27,8 @@
     </div>
   </header>
 
-    <div id="cookieAlertBanner" class="hidden" style="background:#451a03; border-bottom:1px solid #f59e0b; color:#fde68a; padding:10px 18px; font-size:0.88rem; display:flex; justify-content:space-between; align-items:center; gap:12px;">
-    <span id="cookieAlertText">⚠️ Your ESPN <code>espn_s2</code> session cookie has expired. Open <strong>fantasy.espn.com</strong> → F12 → Application → Cookies, copy the new <code>espn_s2</code> value into <code>espn_relay.py</code>, and click Re-Check.</span>
+    <div id="cookieAlertBanner" class="hidden" style="background:#451a03; border-bottom:1px solid #f59e0b; color:#fde68a; padding:10px 18px; font-size:0.88rem; justify-content:space-between; align-items:center; gap:12px;">
+    <span id="cookieAlertText">⚠️ Your ESPN <code>espn_s2</code> session cookie has expired. Open <strong>fantasy.espn.com</strong> → F12 → Application → Cookies, paste the new <code>espn_s2</code> value in <strong>League &amp; Rules</strong>, and click Re-Check.</span>
     <button id="recheckCookieBtn" class="btn-secondary" style="padding:5px 10px; font-size:0.8rem; border:1px solid #f59e0b; color:#fde68a; flex:0 0 auto;">Re-Check Relay</button>
   </div>
   <nav class="tabs">
@@ -248,9 +248,9 @@
     </section>
   </main>
 
-  <script src="app.js?v=11"></script>
-  <script src="espn-sync.js?v=20"></script>
-  <script src="ff-v1.js?v=1"></script>
+  <script src="app.js?v=12"></script>
+  <script src="espn-sync.js?v=21"></script>
+  <script src="ff-v1.js?v=2"></script>
   <script src="ff-matchups.js?v=1"></script>
 </body>
 </html>
