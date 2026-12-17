@@ -599,7 +599,13 @@ function extractVerifiedPlayers(rawText) {
 // Clean Player-Only Fact-Check Scanner
 function verifyAiResponseNames(aiText) {
   if (Object.keys(cachedPlayersMap).length === 0) return null;
-  const knownLower = new Set(Object.values(cachedPlayersMap).map((p) => p.name.toLowerCase()));
+  const stripNameSuffix = (n) => String(n || '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/\s+/g, ' ').trim();
+  const knownLower = new Set();
+  Object.values(cachedPlayersMap).forEach((p) => {
+    const low = p.name.toLowerCase();
+    knownLower.add(low);
+    knownLower.add(stripNameSuffix(low));
+  });
   const proseOnly = aiText.replace(/\*\*[^*\n]+\*\*/g, ' ');
 
   const stopFirstWords = new Set([
