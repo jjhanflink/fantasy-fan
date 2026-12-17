@@ -1227,13 +1227,9 @@ function injectEspnDraftLoaderButton() {
         team: pk.nflTeam
       }));
 
-      const rivalPicks = data.picks.filter(pk => !matchesMyTeam(pk)).map(pk => ({
-        pick: `${pk.round}.${String(pk.roundPick).padStart(2, '0')}`,
-        draftedBy: pk.teamName,
-        name: pk.player,
-        pos: pk.pos,
-        team: pk.nflTeam
-      }));
+      const rivalPicks = data.picks.filter(pk => !matchesMyTeam(pk)).map(pk =>
+        `${pk.round}.${String(pk.roundPick).padStart(2, '0')} ${pk.player} (${pk.pos}, ${pk.nflTeam}) - ${pk.teamName}`
+      );
 
       const scoring = document.getElementById('scoringSelect')?.value || 'PPR';
       const draftBox = document.getElementById('draftInput');
