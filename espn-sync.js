@@ -329,44 +329,45 @@ document.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => runEspnRelaySync(false), 400);
 });
 function openEspnFaInspector(fa) {
-  const card = document.getElementById('inspectorCard');
-  const titleEl = document.getElementById('inspectorTitle');
-  const bodyEl = document.getElementById('inspectorBody');
-  if (!card || !titleEl || !bodyEl) return;
+  if (typeof inspectPlayer !== 'function') return;
 
-  const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const fmtPts = (v) => (typeof v === 'number' ? `${v} pts` : '—');
-  const changeSign = fa.pctChange > 0 ? `+${fa.pctChange}%` : `${fa.pctChange}%`;
-  const statusColor = fa.status && fa.status !== 'ACTIVE' ? '#f87171' : '#22c55e';
-  const weekLabel = fa.week ? `Week ${fa.week}` : 'Current Week';
+  const normPos = fa.pos === 'D/ST' ? 'DEF' : fa.pos;
+  const normTeam = fa.nflTeam || 'FA';
 
-  titleEl.textContent = `${fa.pos} ${fa.name} (${fa.nflTeam}) · FREE AGENT`;
-  bodyEl.innerHTML = `
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:10px;">
-      <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
-        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">${esc(weekLabel)} Actual</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${fmtPts(fa.weekActual)}</div>
-      </div>
-      <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
-        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">${esc(weekLabel)} Proj</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#38bdf8;">${fmtPts(fa.weekProjected)}</div>
-      </div>
-      <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
-        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Season Total</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#f8fafc;">${fmtPts(fa.seasonActual)}</div>
-      </div>
-      <div style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
-        <div style="font-size:0.74rem; color:#94a3b8; text-transform:uppercase;">Season Proj</div>
-        <div style="font-size:1.15rem; font-weight:700; color:#38bdf8;">${fmtPts(fa.seasonProjected)}</div>
-      </div>
-    </div>
-    <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:0.86rem; color:#cbd5e1;">
-      <span><strong>Status:</strong> <span style="color:${statusColor};">${esc(fa.status || 'ACTIVE')}</span></span>
-      <span><strong>ESPN Rostered:</strong> ${esc(fa.pctOwned)}% (${esc(changeSign)} trend)</span>
-      <span><strong>League Availability:</strong> <span style="color:#22c55e;">Free Agent</span></span>
-    </div>
-  `;
+  let resolvedObj = {
+    name: fa.name,
+    pos: normPos,
+    team: normTeam
+  };
 
-  card.classList.remove('hidden');
-  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  // Match against Sleeper's cachedPlayersMap so both players and D/STs resolve to a Sleeper ID
+  if (typeof cachedPlayersMap === 'object' && cachedPlayersMap) {
+    const allPlayers = Object.values(cachedPlayersMap);
+    let match = null;
+
+    if (normPos === 'DEF') {
+      match = allPlayers.find(
+        (p) => (p.pos === 'DEF' || p.position === 'DEF') &&
+               (p.team || '').toUpperCase() === normTeam.toUpperCase()
+      );
+    } else {
+      const targetName = (fa.name || '').trim().toLowerCase();
+      match = allPlayers.find(
+        (p) => (p.name || '').trim().toLowerCase() === targetName
+      );
+      if (!match) {
+        const cleanTarget = targetName.replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+        match = allPlayers.find((p) => {
+          const cleanP = (p.name || '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+          return cleanP === cleanTarget;
+        });
+      }
+    }
+
+    if (match) {
+      resolvedObj = { ...match };
+    }
+  }
+
+  inspectPlayer(resolvedObj);
 }
